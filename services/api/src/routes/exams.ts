@@ -1,0 +1,466 @@
+import { Router, type Request, type Response } from 'express';
+import { z } from 'zod';
+import { DEFAULT_MONITORING_RULES } from '@examguard/config';
+import { requireAuth, requireRole, resolveScopedOrgId } from '../middleware/auth.js';
+import { fail, ok, validateBody } from '../middleware/http.js';
+import { AuditLogModel } from '../models/AuditLog.js';
+import { ExamModel } from '../models/Exam.js';
+import { MonitoringPolicyModel } from '../models/MonitoringPolicy.js';
+import { QuestionModel } from '../models/Question.js';
+import { signOfflinePackage } from '../services/storage.js';
+
+export const examRouter = Router();
+
+// --- QUESTION BANK ---
+const questionSchema = z.object({
+  subject: z.string().min(1),
+  category: z.string().min(1).default('General'),
+  difficulty: z.enum(['EASY', 'MEDIUM', 'HARD']).default('MEDIUM'),
+  type: z.enum([
+    'MCQ',
+    'MSQ',
+    'TRUE_FALSE',
+    'NUMERICAL',
+    'SHORT_ANSWER',
+    'DESCRIPTIVE',
+    'CODING',
+    'IMAGE_BASED',
+  ]),
+  title: z.string().min(2),
+  prompt: z.string().min(2),
+  imageUrl: z.string().optional(),
+  options: z
+    .array(z.object({ id: z.string(), text: z.string(), isCorrect: z.boolean().default(false) }))
+    .default([]),
+  correctAnswer: z.any().optional(),
+  tolerance: z.number().optional(),
+  codingConfig: z.any().optional(),
+  marks: z.number().min(0).default(1),
+  negativeMarks: z.number().min(0).default(0),
+  tags: z.array(z.string()).default([]),
+  explanation: z.string().optional(),
+});
+
+examRouter.get(
+  '/questions',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER'),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const filter: Record<string, unknown> = {
+      organizationId: orgId,
+      archived: req.query.archived === 'true',
+    };
+    if (typeof req.query.subject === 'string' && req.query.subject) filter.subject = req.query.subject;
+    if (typeof req.query.type === 'string' && req.query.type) filter.type = req.query.type;
+    if (typeof req.query.difficulty === 'string' && req.query.difficulty)
+      filter.difficulty = req.query.difficulty;
+    if (typeof req.query.q === 'string' && req.query.q.trim()) {
+      const regex = new RegExp(req.query.q.trim(), 'i');
+      filter.$or = [{ title: regex }, { prompt: regex }, { tags: regex }];
+    }
+
+    const page = Math.max(1, Number(req.query.page ?? 1));
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 25)));
+    const [items, total] = await Promise.all([
+      QuestionModel.find(filter)
+        .sort({ updatedAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit),
+      QuestionModel.countDocuments(filter),
+    ]);
+
+    ok(res, { items, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) });
+  },
+);
+
+examRouter.post(
+  '/questions',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER'),
+  validateBody(questionSchema),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const question = await QuestionModel.create({
+      ...req.body,
+      organizationId: orgId,
+      createdBy: req.auth!.userId,
+    });
+    ok(res, question, 201);
+  },
+);
+
+examRouter.post(
+  '/questions/bulk-import',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER'),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const payload = (req.body as { questions?: unknown[] }).questions;
+    if (!Array.isArray(payload) || payload.length === 0) {
+      fail(res, 400, 'INVALID_IMPORT', 'Provide a non-empty questions array.');
+      return;
+    }
+
+    const validated: Array<Record<string, unknown>> = [];
+    const errors: Array<{ index: number; error: string }> = [];
+
+    payload.forEach((raw, idx) => {
+      const parsed = questionSchema.safeParse(raw);
+      if (!parsed.success) {
+        errors.push({ index: idx, error: parsed.error.issues.map((i) => i.message).join('; ') });
+      } else {
+        validated.push({
+          ...parsed.data,
+          organizationId: orgId,
+          createdBy: req.auth!.userId,
+        });
+      }
+    });
+
+    if (errors.length > 0) {
+      fail(res, 400, 'MALFORMED_IMPORT_DATA', 'One or more imported questions failed validation.', errors);
+      return;
+    }
+
+    const inserted = await QuestionModel.insertMany(validated);
+    ok(res, { importedCount: inserted.length, items: inserted }, 201);
+  },
+);
+
+examRouter.put(
+  '/questions/:id',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER'),
+  validateBody(questionSchema.partial()),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const q = await QuestionModel.findOneAndUpdate(
+      { _id: req.params.id, organizationId: orgId },
+      { $set: req.body, $inc: { version: 1 } },
+      { new: true },
+    );
+    if (!q) {
+      fail(res, 404, 'NOT_FOUND', 'Question not found.');
+      return;
+    }
+    ok(res, q);
+  },
+);
+
+examRouter.post(
+  '/questions/:id/duplicate',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER'),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const source = await QuestionModel.findOne({ _id: req.params.id, organizationId: orgId }).lean();
+    if (!source) {
+      fail(res, 404, 'NOT_FOUND', 'Question not found.');
+      return;
+    }
+    const { _id, createdAt, updatedAt, ...rest } = source;
+    const copy = await QuestionModel.create({
+      ...rest,
+      title: `${source.title} (Copy)`,
+      version: 1,
+      createdBy: req.auth!.userId,
+    });
+    ok(res, copy, 201);
+  },
+);
+
+examRouter.delete(
+  '/questions/:id',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER'),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const q = await QuestionModel.findOneAndUpdate(
+      { _id: req.params.id, organizationId: orgId },
+      { $set: { archived: true } },
+      { new: true },
+    );
+    if (!q) {
+      fail(res, 404, 'NOT_FOUND', 'Question not found.');
+      return;
+    }
+    ok(res, { archived: true, id: q._id.toString() });
+  },
+);
+
+// --- MONITORING POLICIES ---
+examRouter.get('/policies', requireAuth, async (req: Request, res: Response) => {
+  const orgId = resolveScopedOrgId(req);
+  const policies = await MonitoringPolicyModel.find({ organizationId: orgId }).sort({ updatedAt: -1 });
+  ok(res, policies);
+});
+
+examRouter.post(
+  '/policies',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN'),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const body = req.body as Record<string, unknown>;
+    const policy = await MonitoringPolicyModel.create({
+      organizationId: orgId,
+      name: String(body.name || 'Standard Proctoring Policy'),
+      webcamRequired: body.webcamRequired ?? true,
+      microphoneRequired: body.microphoneRequired ?? true,
+      fullscreenRequired: body.fullscreenRequired ?? true,
+      tabSwitchLimitWarning: Number(body.tabSwitchLimitWarning ?? 3),
+      allowApprovedBreaks: body.allowApprovedBreaks ?? true,
+      maxBreakMinutes: Number(body.maxBreakMinutes ?? 5),
+      evidenceCaptureMode: body.evidenceCaptureMode ?? 'EVENT_SNAPSHOT',
+      continuousRecording: false,
+      rules: body.rules ?? DEFAULT_MONITORING_RULES,
+      history: [{ version: 1, updatedBy: req.auth!.email, note: 'Initial policy created' }],
+    });
+    ok(res, policy, 201);
+  },
+);
+
+examRouter.put(
+  '/policies/:id',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN'),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const existing = await MonitoringPolicyModel.findOne({ _id: req.params.id, organizationId: orgId });
+    if (!existing) {
+      fail(res, 404, 'NOT_FOUND', 'Monitoring policy not found.');
+      return;
+    }
+    const nextVersion = existing.version + 1;
+    const body = req.body as Record<string, unknown>;
+    Object.assign(existing, body, {
+      version: nextVersion,
+      continuousRecording: false,
+    });
+    existing.history.push({
+      version: nextVersion,
+      updatedAt: new Date(),
+      updatedBy: req.auth!.email,
+      note: typeof body.note === 'string' ? body.note : 'Threshold/policy update',
+    });
+    await existing.save();
+
+    await AuditLogModel.create({
+      organizationId: orgId,
+      actorId: req.auth!.userId,
+      actorRole: req.auth!.role,
+      action: 'MONITORING_POLICY_UPDATED',
+      targetType: 'MonitoringPolicy',
+      targetId: existing._id.toString(),
+      metadata: { version: nextVersion },
+    });
+
+    ok(res, existing);
+  },
+);
+
+// --- EXAMINATIONS ---
+const createExamSchema = z.object({
+  title: z.string().min(3),
+  description: z.string().default(''),
+  subject: z.string().min(1),
+  mode: z.enum(['ONLINE', 'OFFLINE', 'HYBRID', 'REMOTE', 'CENTRE']).default('ONLINE'),
+  durationMinutes: z.number().int().min(1).max(480),
+  startWindow: z.string(),
+  endWindow: z.string(),
+  totalMarks: z.number().min(0),
+  passingMarks: z.number().min(0),
+  negativeMarkingEnabled: z.boolean().default(false),
+  randomizeQuestions: z.boolean().default(false),
+  monitoringPolicyId: z.string(),
+  allowedMaterials: z.array(z.string()).optional(),
+  instructions: z.array(z.string()).optional(),
+  deviceRequirements: z
+    .object({
+      requireDesktopApp: z.boolean().default(false),
+      requireWebcam: z.boolean().default(true),
+      requireMicrophone: z.boolean().default(true),
+      minScreenWidth: z.number().default(1024),
+      minScreenHeight: z.number().default(680),
+    })
+    .optional(),
+  publishResultsImmediately: z.boolean().default(false),
+  questionIds: z.array(z.string()).default([]),
+  assignedCandidateIds: z.array(z.string()).default([]),
+  assignedInvigilatorIds: z.array(z.string()).default([]),
+  centreIds: z.array(z.string()).default([]),
+});
+
+examRouter.get('/exams', requireAuth, async (req: Request, res: Response) => {
+  const orgId = resolveScopedOrgId(req);
+  const filter: Record<string, unknown> = { organizationId: orgId };
+  if (req.auth!.role === 'CANDIDATE') {
+    filter.assignedCandidateIds = req.auth!.userId;
+    filter.status = { $in: ['PUBLISHED', 'ACTIVE', 'COMPLETED'] };
+  } else if (req.auth!.role === 'INVIGILATOR') {
+    filter.$or = [
+      { assignedInvigilatorIds: req.auth!.userId },
+      { status: { $in: ['ACTIVE', 'PUBLISHED'] } },
+    ];
+  }
+  if (typeof req.query.status === 'string' && req.query.status) {
+    filter.status = req.query.status;
+  }
+
+  const exams = await ExamModel.find(filter)
+    .populate('monitoringPolicyId', 'name version webcamRequired microphoneRequired fullscreenRequired')
+    .sort({ startWindow: -1 });
+  ok(res, exams);
+});
+
+examRouter.get('/exams/:id', requireAuth, async (req: Request, res: Response) => {
+  const orgId = resolveScopedOrgId(req);
+  const exam = await ExamModel.findOne({ _id: req.params.id, organizationId: orgId })
+    .populate('monitoringPolicyId')
+    .populate('questionIds', req.auth!.role === 'CANDIDATE' ? '-options.isCorrect -correctAnswer -explanation' : '');
+  if (!exam) {
+    fail(res, 404, 'NOT_FOUND', 'Examination not found.');
+    return;
+  }
+  ok(res, exam);
+});
+
+examRouter.post(
+  '/exams',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER'),
+  validateBody(createExamSchema),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const body = req.body as z.infer<typeof createExamSchema>;
+    const policy = await MonitoringPolicyModel.findOne({
+      _id: body.monitoringPolicyId,
+      organizationId: orgId,
+    });
+    if (!policy) {
+      fail(res, 404, 'POLICY_NOT_FOUND', 'Monitoring policy not found.');
+      return;
+    }
+
+    const exam = await ExamModel.create({
+      ...body,
+      organizationId: orgId,
+      monitoringPolicyVersion: policy.version,
+      startWindow: new Date(body.startWindow),
+      endWindow: new Date(body.endWindow),
+      createdBy: req.auth!.userId,
+    });
+
+    await AuditLogModel.create({
+      organizationId: orgId,
+      actorId: req.auth!.userId,
+      actorRole: req.auth!.role,
+      action: 'EXAM_CREATED',
+      targetType: 'Exam',
+      targetId: exam._id.toString(),
+    });
+
+    ok(res, exam, 201);
+  },
+);
+
+examRouter.patch(
+  '/exams/:id/status',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER'),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const { status } = req.body as { status: string };
+    const exam = await ExamModel.findOneAndUpdate(
+      { _id: req.params.id, organizationId: orgId },
+      { $set: { status } },
+      { new: true },
+    );
+    if (!exam) {
+      fail(res, 404, 'NOT_FOUND', 'Examination not found.');
+      return;
+    }
+    ok(res, exam);
+  },
+);
+
+examRouter.patch(
+  '/exams/:id',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER'),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const exam = await ExamModel.findOneAndUpdate(
+      { _id: req.params.id, organizationId: orgId },
+      { $set: req.body },
+      { new: true },
+    );
+    if (!exam) {
+      fail(res, 404, 'NOT_FOUND', 'Examination not found.');
+      return;
+    }
+    ok(res, exam);
+  },
+);
+
+// Signed Offline Examination Package Download (Section 78)
+examRouter.get('/exams/:id/offline-package', requireAuth, async (req: Request, res: Response) => {
+  const orgId = resolveScopedOrgId(req);
+  const exam = await ExamModel.findOne({ _id: req.params.id, organizationId: orgId }).populate('monitoringPolicyId');
+  if (!exam) {
+    fail(res, 404, 'NOT_FOUND', 'Examination not found.');
+    return;
+  }
+  if (
+    req.auth!.role === 'CANDIDATE' &&
+    !exam.assignedCandidateIds.some((id) => id.toString() === req.auth!.userId)
+  ) {
+    fail(res, 403, 'NOT_ASSIGNED', 'You are not assigned to this examination.');
+    return;
+  }
+
+  const questions = await QuestionModel.find({ _id: { $in: exam.questionIds } }).select(
+    '-options.isCorrect -correctAnswer -explanation',
+  );
+
+  const packagePayload = {
+    packageVersion: '1.0.0',
+    generatedAt: new Date().toISOString(),
+    organizationId: orgId,
+    candidateId: req.auth!.userId,
+    exam: {
+      id: exam._id.toString(),
+      title: exam.title,
+      subject: exam.subject,
+      mode: exam.mode,
+      durationMinutes: exam.durationMinutes,
+      totalMarks: exam.totalMarks,
+      instructions: exam.instructions,
+      allowedMaterials: exam.allowedMaterials,
+      deviceRequirements: exam.deviceRequirements,
+      monitoringPolicy: exam.monitoringPolicyId,
+    },
+    questions: questions.map((q) => ({
+      id: q._id.toString(),
+      type: q.type,
+      title: q.title,
+      prompt: q.prompt,
+      imageUrl: q.imageUrl,
+      options: q.options.map((o) => ({ id: o.id, text: o.text })),
+      codingConfig: q.codingConfig
+        ? {
+            allowedLanguages: q.codingConfig.allowedLanguages,
+            starterCode: q.codingConfig.starterCode,
+            timeLimitMs: q.codingConfig.timeLimitMs,
+            testCases: q.codingConfig.testCases.filter((tc) => !tc.isHidden),
+          }
+        : undefined,
+      marks: q.marks,
+      negativeMarks: q.negativeMarks,
+    })),
+  };
+
+  const signature = signOfflinePackage(packagePayload);
+  ok(res, { payload: packagePayload, signature, algorithm: 'HMAC-SHA256' });
+});

@@ -1,0 +1,30 @@
+{
+  "models": [
+    {
+      "id": "mediapipe_face_landmarker",
+      "filename": "face_landmarker.task",
+      "purpose": "478-point facial landmark, iris gaze, and 3D head pose estimation",
+      "license": "Apache-2.0",
+      "sourceUrl": "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task",
+      "optional": true,
+      "fallback": "OpenCV Haar Cascade + geometric eye-pair pose estimation"
+    },
+    {
+      "id": "silero_vad_onnx",
+      "filename": "silero_vad.onnx",
+      "purpose": "Voice activity detection without speech transcription",
+      "license": "MIT",
+      "sourceUrl": "https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx",
+      "optional": true,
+      "fallback": "NumPy 300-3400Hz spectral speech-band VAD"
+    },
+    {
+      "id": "yolov8n_onnx",
+      "filename": "yolov8n.onnx",
+      "purpose": "Mobile phone object detection (COCO class 67)",
+      "license": "AGPL-3.0 (Ultralytics) — obtain commercial license or substitute Apache-2.0 EfficientDet-Lite0 for proprietary SaaS",
+      "optional": true,
+      "fallback": "Disabled unless explicitly installed to avoid false positives"
+    }
+  ]
+}

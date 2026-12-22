@@ -1,0 +1,70 @@
+services:
+  mongodb:
+    image: mongo:8.0
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-minioadmin}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+
+  ai-engine:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile.ai
+    environment:
+      AI_INTERNAL_API_KEY: ${AI_INTERNAL_API_KEY:-change-me-internal-ai-service-key}
+      CORS_ORIGIN: http://localhost:5173,http://localhost:8080
+    ports:
+      - "8000:8000"
+
+  api:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile.api
+    depends_on:
+      - mongodb
+      - redis
+      - ai-engine
+    environment:
+      NODE_ENV: production
+      API_PORT: 4000
+      MONGODB_URI: mongodb://mongodb:27017/examguard_ai
+      REDIS_URL: redis://redis:6379
+      AI_ENGINE_URL: http://ai-engine:8000
+      CORS_ORIGIN: http://localhost:8080,http://localhost:5173
+    ports:
+      - "4000:4000"
+    volumes:
+      - evidence_data:/app/storage/evidence
+
+  web:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile.web
+    depends_on:
+      - api
+    ports:
+      - "8080:80"
+
+volumes:
+  mongo_data:
+  minio_data:
+  evidence_data:

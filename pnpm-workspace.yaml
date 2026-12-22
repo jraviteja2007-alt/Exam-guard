@@ -1,0 +1,12 @@
+packages:
+  - 'apps/*'
+  - 'services/*'
+  - 'packages/*'
+
+allowBuilds:
+  esbuild: true
+  electron: true
+  electron-winstaller: true
+
+overrides:
+  rollup: npm:@rollup/wasm-node@4.34.0
