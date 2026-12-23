@@ -18,7 +18,7 @@ services:
   - type: web
     name: examguard-api
     runtime: node
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter ./packages/* build && pnpm --filter @examguard/api build
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter ./packages/* build && pnpm --filter @examguard/api build
     startCommand: node services/api/dist/server.js
     healthCheckPath: /health
     envVars:
@@ -50,7 +50,7 @@ services:
   - type: web
     name: examguard-web
     runtime: static
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter ./packages/* build && pnpm --filter @examguard/web build
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter ./packages/* build && pnpm --filter @examguard/web build
     staticPublishPath: apps/web/dist
     routes:
       - type: rewrite
