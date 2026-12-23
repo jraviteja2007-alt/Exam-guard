@@ -64,6 +64,11 @@ export const ExamInterface: React.FC = () => {
   const [sessionId, setSessionId] = useState<string>('');
   const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
   const [currentIdx, setCurrentIdx] = useState(0);
+  const [imageLoadError, setImageLoadError] = useState(false);
+
+  useEffect(() => {
+    setImageLoadError(false);
+  }, [currentIdx]);
   const [answers, setAnswers] = useState<Record<string, CandidateAnswer>>({});
   const [online, setOnline] = useState<boolean>(navigator.onLine);
   const [calmWarning, setCalmWarning] = useState<string | null>(null);
@@ -515,12 +520,27 @@ export const ExamInterface: React.FC = () => {
               <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300 whitespace-pre-wrap">
                 {currentQuestion.prompt}
               </p>
-              {currentQuestion.imageUrl && (
+              {currentQuestion.imageUrl && !imageLoadError && (
                 <img
+                  key={currentQuestion._id}
                   src={currentQuestion.imageUrl}
                   alt={currentQuestion.title}
+                  loading="lazy"
+                  onError={() => setImageLoadError(true)}
                   className="max-h-64 rounded-lg border border-slate-200"
                 />
+              )}
+              {currentQuestion.imageUrl && imageLoadError && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                  Question image could not be loaded.{' '}
+                  <button
+                    type="button"
+                    className="underline font-medium"
+                    onClick={() => setImageLoadError(false)}
+                  >
+                    Retry
+                  </button>
+                </div>
               )}
             </div>
 

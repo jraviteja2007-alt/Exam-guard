@@ -10,6 +10,11 @@ import {
 } from './services/storage.js';
 import { executeCodingSubmission } from './services/sandboxRunner.js';
 import {
+  generateCsvReport,
+  generateExcelReport,
+  generatePdfReport,
+} from './services/reportExporter.js';
+import {
   computeRemainingSeconds,
   isSessionExpired,
   mergeAnswerConflict,
@@ -192,5 +197,48 @@ describe('ExamGuard API Core Services', () => {
     );
     assert.deepEqual(merged.q1.selectedOptionIds, ['b']);
     assert.deepEqual(merged.q2.selectedOptionIds, ['c']);
+  });
+
+  it('generates valid PDF, CSV, and Excel integrity reports', async () => {
+    const sampleReport = {
+      generatedAt: '2026-12-23T10:00:00.000Z',
+      organizationName: 'ExamGuard University',
+      examTitle: 'CS-301 Mid-Term',
+      subject: 'Computer Science',
+      candidateName: 'Aarav Candidate',
+      candidateCode: 'CAND-001',
+      sessionStatus: 'SUBMITTED',
+      durationMinutes: 45,
+      scoreSummary: { obtainedMarks: 22, totalMarks: 26, percentage: 84.6, passed: true },
+      integrityDetermination: 'CLEARED',
+      eventSummary: {
+        totalAlerts: 1,
+        confirmedViolations: 0,
+        dismissedEvents: 1,
+        pendingReviews: 0,
+        technicalInterruptions: 0,
+      },
+      incidents: [
+        {
+          eventId: 'evt-1',
+          timestamp: '2026-12-23T10:10:00.000Z',
+          eventType: 'GAZE_AWAY',
+          durationSeconds: 4.2,
+          confidence: 0.78,
+          severity: 'LOW',
+          reviewStatus: 'DISMISSED',
+          reviewerNotes: 'Brief glance at desk scratchpad',
+        },
+      ],
+    };
+
+    const pdf = await generatePdfReport(sampleReport);
+    assert.ok(Buffer.isBuffer(pdf) && pdf.subarray(0, 4).toString('utf8') === '%PDF');
+
+    const csv = generateCsvReport(sampleReport);
+    assert.ok(csv.includes('GAZE_AWAY') && csv.includes('CS-301 Mid-Term'));
+
+    const xlsx = await generateExcelReport(sampleReport);
+    assert.ok(Buffer.isBuffer(xlsx) && xlsx.subarray(0, 2).toString('utf8') === 'PK');
   });
 });

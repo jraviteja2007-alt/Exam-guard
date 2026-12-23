@@ -1,11 +1,12 @@
 import hmac
 import os
+import threading
 import time
 import cv2
 from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
-from .config import AI_FRAME_TARGET_WIDTH, AI_INTERNAL_API_KEY
+from .config import AI_FRAME_TARGET_WIDTH, AI_INTERNAL_API_KEY, AI_MAX_CONCURRENT_FRAMES
 from .detectors.audio_vad import AudioVadDetector
 from .detectors.face_head_gaze import FaceHeadGazeDetector
 from .detectors.object_detector import PhoneObjectDetector
@@ -35,6 +36,7 @@ app.add_middleware(
 face_detector = FaceHeadGazeDetector()
 phone_detector = PhoneObjectDetector()
 audio_detector = AudioVadDetector()
+_frame_semaphore = threading.BoundedSemaphore(max(1, AI_MAX_CONCURRENT_FRAMES))
 
 
 def verify_internal_key(
@@ -144,36 +146,36 @@ def calibrate(req: FrameAnalysisRequest):
     dependencies=[Depends(verify_internal_key)],
 )
 def analyze_frame(req: FrameAnalysisRequest):
+    with _frame_semaphore:
+        t0 = time.perf_counter()
+        try:
+            frame = _resize_frame(decode_base64_image(req.frame_base64))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid image frame: {exc}")
 
-    t0 = time.perf_counter()
-    try:
-        frame = _resize_frame(decode_base64_image(req.frame_base64))
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid image frame: {exc}")
+        quality = assess_frame_quality(frame)
+        face_count, head_pose, gaze, face_boxes, observations = face_detector.analyze(
+            frame,
+            calibration=req.calibration,
+            gaze_accommodation=req.gaze_accommodation,
+            is_technical_failure=quality.is_technical_failure,
+        )
 
-    quality = assess_frame_quality(frame)
-    face_count, head_pose, gaze, face_boxes, observations = face_detector.analyze(
-        frame,
-        calibration=req.calibration,
-        gaze_accommodation=req.gaze_accommodation,
-        is_technical_failure=quality.is_technical_failure,
-    )
+        phone_boxes, phone_obs = phone_detector.detect(frame)
+        all_boxes = face_boxes + phone_boxes
+        all_obs = observations + phone_obs
 
-    phone_boxes, phone_obs = phone_detector.detect(frame)
-    all_boxes = face_boxes + phone_boxes
-    all_obs = observations + phone_obs
-
-    return FrameAnalysisResponse(
-        session_id=req.session_id,
-        face_count=face_count,
-        head_pose=head_pose,
-        gaze_estimate=gaze,
-        bounding_boxes=all_boxes,
-        observations=all_obs,
-        quality=quality,
-        model_version=f"{face_detector.backend_name}+{phone_detector.backend_name}",
-        latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
-    )
+        return FrameAnalysisResponse(
+            session_id=req.session_id,
+            face_count=face_count,
+            head_pose=head_pose,
+            gaze_estimate=gaze,
+            bounding_boxes=all_boxes,
+            observations=all_obs,
+            quality=quality,
+            model_version=f"{face_detector.backend_name}+{phone_detector.backend_name}",
+            latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+        )
 
 
 @app.post(

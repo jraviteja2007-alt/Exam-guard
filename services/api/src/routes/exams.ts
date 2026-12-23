@@ -335,6 +335,17 @@ examRouter.get('/exams/:id', requireAuth, async (req: Request, res: Response) =>
   ok(res, exam);
 });
 
+function dedupeIds(ids: unknown): string[] {
+  if (!Array.isArray(ids)) return [];
+  return Array.from(new Set(ids.map((id) => String(id))));
+}
+
+function parseUtcScheduleDate(value: string): Date {
+  // Treat naive datetime-local strings (without Z or offset) consistently as UTC
+  const hasZone = /([zZ]|[+-]\d{2}:\d{2})$/.test(value.trim());
+  return new Date(hasZone ? value.trim() : `${value.trim()}Z`);
+}
+
 examRouter.post(
   '/exams',
   requireAuth,
@@ -343,6 +354,13 @@ examRouter.post(
   async (req: Request, res: Response) => {
     const orgId = resolveScopedOrgId(req);
     const body = req.body as z.infer<typeof createExamSchema>;
+    const startDate = parseUtcScheduleDate(body.startWindow);
+    const endDate = parseUtcScheduleDate(body.endWindow);
+    if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime()) || endDate <= startDate) {
+      fail(res, 400, 'INVALID_SCHEDULE', 'End window must be a valid timestamp after start window.');
+      return;
+    }
+
     const policy = await MonitoringPolicyModel.findOne({
       _id: body.monitoringPolicyId,
       organizationId: orgId,
@@ -354,10 +372,14 @@ examRouter.post(
 
     const exam = await ExamModel.create({
       ...body,
+      questionIds: dedupeIds(body.questionIds),
+      assignedCandidateIds: dedupeIds(body.assignedCandidateIds),
+      assignedInvigilatorIds: dedupeIds(body.assignedInvigilatorIds),
+      centreIds: dedupeIds(body.centreIds),
       organizationId: orgId,
       monitoringPolicyVersion: policy.version,
-      startWindow: new Date(body.startWindow),
-      endWindow: new Date(body.endWindow),
+      startWindow: startDate,
+      endWindow: endDate,
       createdBy: req.auth!.userId,
     });
 
@@ -400,9 +422,17 @@ examRouter.patch(
   requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER'),
   async (req: Request, res: Response) => {
     const orgId = resolveScopedOrgId(req);
+    const patch = { ...(req.body as Record<string, unknown>) };
+    if (patch.assignedCandidateIds) patch.assignedCandidateIds = dedupeIds(patch.assignedCandidateIds);
+    if (patch.assignedInvigilatorIds) patch.assignedInvigilatorIds = dedupeIds(patch.assignedInvigilatorIds);
+    if (patch.centreIds) patch.centreIds = dedupeIds(patch.centreIds);
+    if (patch.questionIds) patch.questionIds = dedupeIds(patch.questionIds);
+    if (typeof patch.startWindow === 'string') patch.startWindow = parseUtcScheduleDate(patch.startWindow);
+    if (typeof patch.endWindow === 'string') patch.endWindow = parseUtcScheduleDate(patch.endWindow);
+
     const exam = await ExamModel.findOneAndUpdate(
       { _id: req.params.id, organizationId: orgId },
-      { $set: req.body },
+      { $set: patch },
       { new: true },
     );
     if (!exam) {

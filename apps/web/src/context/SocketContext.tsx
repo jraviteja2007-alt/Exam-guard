@@ -17,9 +17,12 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     const s = io(SOCKET_URL, {
-      auth: { token: accessToken },
+      auth: (cb) => cb({ token: getStoredTokens().accessToken }),
       transports: ['websocket', 'polling'],
-      reconnectionAttempts: 10,
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 1000,
+      reconnectionDelayMax: 10000,
     });
 
     s.on('connect', () => {

@@ -102,6 +102,25 @@ def main() -> None:
     assert cam_tpr >= 0.90 and cam_fpr == 0.0
     assert aud_tpr >= 0.90 and aud_fpr == 0.0
 
+    # 3. Multi-resolution latency & consistency (EG-028)
+    for (w, h) in [(320, 240), (640, 480), (1280, 720), (1920, 1080)]:
+        res_frame = np.full((h, w, 3), 130, dtype=np.uint8)
+        t0 = time.perf_counter()
+        q_res = assess_frame_quality(res_frame)
+        fc_res, _, _, _, _ = face_det.analyze(res_frame)
+        dt = (time.perf_counter() - t0) * 1000.0
+        assert fc_res == 0 and q_res.lighting_status != "POOR_LOW_LIGHT"
+        print(f"[AI BENCH] Resolution {w}x{h}: latency={dt:.2f}ms lighting={q_res.lighting_status}")
+
+    # 4. Low-light sweep (EG-029)
+    for b in [10, 25, 40, 135]:
+        lf = make_frame(b, 5.0)
+        lq = assess_frame_quality(lf)
+        print(f"[AI BENCH] Brightness={b}: status={lq.lighting_status} tech_fail={lq.is_technical_failure}")
+
+    # 5. YOLO availability report (EG-023)
+    print(f"[AI BENCH] YOLO Phone Detector: loaded={phone_det.model_loaded} backend={phone_det.backend_name}")
+
 
 if __name__ == "__main__":
     main()

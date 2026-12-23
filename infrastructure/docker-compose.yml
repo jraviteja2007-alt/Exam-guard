@@ -41,18 +41,27 @@ services:
       dockerfile: infrastructure/Dockerfile.ai
     environment:
       AI_INTERNAL_API_KEY: ${AI_INTERNAL_API_KEY:-change-me-internal-ai-service-key}
+      AI_MAX_CONCURRENT_FRAMES: ${AI_MAX_CONCURRENT_FRAMES:-8}
       CORS_ORIGIN: http://localhost:5173,http://localhost:8080
     ports:
       - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
 
   api:
     build:
       context: ..
       dockerfile: infrastructure/Dockerfile.api
     depends_on:
-      - mongodb
-      - redis
-      - ai-engine
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ai-engine:
+        condition: service_healthy
     environment:
       NODE_ENV: production
       API_PORT: 4000
@@ -64,13 +73,19 @@ services:
       - "4000:4000"
     volumes:
       - evidence_data:/app/storage/evidence
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/readyz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
 
   web:
     build:
       context: ..
       dockerfile: infrastructure/Dockerfile.web
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     ports:
       - "8080:80"
 

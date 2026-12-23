@@ -49,6 +49,22 @@ function verifyPackageIntegrity(payload: unknown, signature: string): boolean {
   }
 }
 
+function assertTrustedIpcSender(event: Electron.IpcMainInvokeEvent): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    throw new Error('UNAUTHORIZED_IPC: main window unavailable');
+  }
+  if (event.sender.id !== mainWindow.webContents.id) {
+    throw new Error('UNAUTHORIZED_IPC: untrusted webContents sender');
+  }
+  const frameUrl = event.senderFrame?.url ?? '';
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  const isLocalFile = frameUrl.startsWith('file://');
+  const isDevOrigin = Boolean(devUrl && frameUrl.startsWith(devUrl));
+  if (!isLocalFile && !isDevOrigin) {
+    throw new Error('UNAUTHORIZED_IPC: untrusted sender origin');
+  }
+}
+
 async function createWindow() {
   const userDataDir = app.getPath('userData');
   const vaultKey = await loadOrCreateVaultKey(userDataDir);
@@ -68,6 +84,15 @@ async function createWindow() {
     },
   });
 
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (e, url) => {
+    const devUrl = process.env.VITE_DEV_SERVER_URL;
+    const allowed = url.startsWith('file://') || Boolean(devUrl && url.startsWith(devUrl));
+    if (!allowed) {
+      e.preventDefault();
+    }
+  });
+
   if (process.env.VITE_DEV_SERVER_URL) {
     await mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
   } else {
@@ -83,23 +108,28 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-// --- Validated IPC Handlers (Section 76) ---
-ipcMain.handle('device:info', () => ({
-  deviceId: `DESK-${os.hostname().toUpperCase()}`,
-  hostname: os.hostname(),
-  platform: process.platform,
-  appVersion: app.getVersion(),
-  displayCount: screen.getAllDisplays().length,
-}));
+// --- Validated IPC Handlers (Section 76 / EG-008) ---
+ipcMain.handle('device:info', (event) => {
+  assertTrustedIpcSender(event);
+  return {
+    deviceId: `DESK-${os.hostname().toUpperCase()}`,
+    hostname: os.hostname(),
+    platform: process.platform,
+    appVersion: app.getVersion(),
+    displayCount: screen.getAllDisplays().length,
+  };
+});
 
-ipcMain.handle('kiosk:set', (_e, enabled: unknown) => {
+ipcMain.handle('kiosk:set', (event, enabled: unknown) => {
+  assertTrustedIpcSender(event);
   if (typeof enabled !== 'boolean' || !mainWindow) return false;
   mainWindow.setFullScreen(enabled);
   mainWindow.setAlwaysOnTop(enabled, 'screen-saver');
   return mainWindow.isFullScreen();
 });
 
-ipcMain.handle('kiosk:emergencyExit', (_e, recoveryCode: unknown) => {
+ipcMain.handle('kiosk:emergencyExit', (event, recoveryCode: unknown) => {
+  assertTrustedIpcSender(event);
   const expectedHash = process.env.DESKTOP_EMERGENCY_CODE_HASH;
   if (typeof recoveryCode !== 'string' || !expectedHash || !mainWindow) {
     return { unlocked: false };
@@ -117,7 +147,8 @@ ipcMain.handle('kiosk:emergencyExit', (_e, recoveryCode: unknown) => {
   return { unlocked: true };
 });
 
-ipcMain.handle('offline:savePackage', async (_e, args: { examId: string; payload: unknown; signature: string }) => {
+ipcMain.handle('offline:savePackage', async (event, args: { examId: string; payload: unknown; signature: string }) => {
+  assertTrustedIpcSender(event);
   if (!args?.examId || !args?.payload || !args?.signature) {
     throw new Error('Malformed offline package payload');
   }
@@ -129,27 +160,40 @@ ipcMain.handle('offline:savePackage', async (_e, args: { examId: string; payload
   return { saved: true, verified: true };
 });
 
-ipcMain.handle('offline:listPackages', () => store.listPackages());
-ipcMain.handle('offline:getAnswers', (_e, examId: string) => store.getSavedAnswers(examId));
+ipcMain.handle('offline:listPackages', (event) => {
+  assertTrustedIpcSender(event);
+  return store.listPackages();
+});
+ipcMain.handle('offline:getAnswers', (event, examId: string) => {
+  assertTrustedIpcSender(event);
+  return store.getSavedAnswers(examId);
+});
 
-ipcMain.handle('offline:saveAnswer', async (_e, args: { examId: string; questionId: string; answer: unknown }) => {
+ipcMain.handle('offline:saveAnswer', async (event, args: { examId: string; questionId: string; answer: unknown }) => {
+  assertTrustedIpcSender(event);
   if (!args?.examId || !args?.questionId) throw new Error('Invalid answer arguments');
   await store.saveAnswer(args.examId, args.questionId, JSON.stringify(args.answer));
   return { saved: true };
 });
 
-ipcMain.handle('offline:recordEvent', async (_e, args: { eventId: string; examId: string; event: unknown }) => {
+ipcMain.handle('offline:recordEvent', async (event, args: { eventId: string; examId: string; event: unknown }) => {
+  assertTrustedIpcSender(event);
   if (!args?.eventId || !args?.examId) throw new Error('Invalid event arguments');
   await store.recordEvent(args.eventId, args.examId, JSON.stringify(args.event));
   return { recorded: true };
 });
 
-ipcMain.handle('offline:getPendingSync', (_e, examId: string) => store.getPendingSyncData(examId));
-ipcMain.handle('offline:markSubmitted', async (_e, examId: string) => {
+ipcMain.handle('offline:getPendingSync', (event, examId: string) => {
+  assertTrustedIpcSender(event);
+  return store.getPendingSyncData(examId);
+});
+ipcMain.handle('offline:markSubmitted', async (event, examId: string) => {
+  assertTrustedIpcSender(event);
   await store.markSubmitted(examId);
   return { submitted: true };
 });
-ipcMain.handle('offline:markSynced', async (_e, examId: string) => {
+ipcMain.handle('offline:markSynced', async (event, examId: string) => {
+  assertTrustedIpcSender(event);
   await store.markSynced(examId);
   return { synced: true };
 });
