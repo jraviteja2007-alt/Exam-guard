@@ -8,7 +8,7 @@ import {
   buildTechnicalQualityBaseline,
 } from '@examguard/proctoring';
 import { AlertBanner, Button, Card, StatusBadge } from '@examguard/ui';
-import { AI_ENGINE_URL } from '../../lib/api';
+import { apiFetch } from '../../lib/api';
 
 interface AnalysisOverlay {
   faceCount: number;
@@ -128,16 +128,22 @@ export const MonitoringLabPage: React.FC = () => {
       const frameBase64 = canvas.toDataURL('image/jpeg', 0.75);
 
       try {
-        const res = await fetch(`${AI_ENGINE_URL}/api/v1/analyze/frame`, {
+        const data = await apiFetch<{
+          face_count: number;
+          head_pose: { yaw: number; pitch: number; roll: number };
+          gaze_estimate: { x: number; y: number };
+          quality: { brightness: number; blur_score: number; lighting_status: string; is_technical_failure: boolean; failure_reason?: string };
+          bounding_boxes?: Array<{ label: string; confidence: number; x: number; y: number; w: number; h: number }>;
+          latency_ms: number;
+          model_version: string;
+          observations?: Array<{ event_type: MonitoringEventRecord['eventType']; confidence: number }>;
+        }>('/proctoring/analyze/frame', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ session_id: 'lab-session', frame_base64: frameBase64 }),
         });
-        if (!res.ok) throw new Error(`AI engine HTTP ${res.status}`);
-        const data = await res.json();
 
         const observations = (data.observations ?? []).map(
-          (o: { event_type: MonitoringEventRecord['eventType']; confidence: number }) => ({
+          (o) => ({
             eventType: o.event_type,
             confidence: o.confidence,
             observedAtMs: Date.now(),
@@ -154,17 +160,18 @@ export const MonitoringLabPage: React.FC = () => {
         if (analyser) {
           const pcm = new Float32Array(analyser.fftSize);
           analyser.getFloatTimeDomainData(pcm);
-          const audioRes = await fetch(`${AI_ENGINE_URL}/api/v1/analyze/audio`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              session_id: 'lab-session',
-              pcm_float32: Array.from(pcm.slice(0, 1024)),
-              sample_rate: audioCtx?.sampleRate ?? 16000,
-            }),
-          });
-          if (audioRes.ok) {
-            const aData = await audioRes.json();
+          try {
+            const aData = await apiFetch<{
+              speech_probability?: number;
+              observations?: Array<{ event_type: MonitoringEventRecord['eventType']; confidence: number }>;
+            }>('/proctoring/analyze/audio', {
+              method: 'POST',
+              body: JSON.stringify({
+                session_id: 'lab-session',
+                pcm_float32: Array.from(pcm.slice(0, 1024)),
+                sample_rate: audioCtx?.sampleRate ?? 16000,
+              }),
+            });
             latestSpeechProb = aData.speech_probability ?? 0;
             for (const o of aData.observations ?? []) {
               observations.push({
@@ -174,6 +181,8 @@ export const MonitoringLabPage: React.FC = () => {
                 technicalQuality: buildTechnicalQualityBaseline(),
               });
             }
+          } catch {
+            // ignore transient audio proxy error
           }
         }
 
@@ -212,7 +221,7 @@ export const MonitoringLabPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold">AI Monitoring Prototype Laboratory</h1>
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            Real-time webcam, audio VAD, and browser event pipeline connected to FastAPI AI Engine ({AI_ENGINE_URL}).
+            Real-time webcam, audio VAD, and browser event pipeline routed securely through the authenticated API proxy.
           </p>
         </div>
         <div className="flex items-center gap-2">

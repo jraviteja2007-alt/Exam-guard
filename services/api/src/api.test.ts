@@ -9,6 +9,12 @@ import {
   verifySignedEvidenceToken,
 } from './services/storage.js';
 import { executeCodingSubmission } from './services/sandboxRunner.js';
+import {
+  computeRemainingSeconds,
+  isSessionExpired,
+  mergeAnswerConflict,
+  mergeAnswerMapsPreferNewer,
+} from './services/sessionReliability.js';
 
 describe('ExamGuard API Core Services', () => {
   it('serves /health and /api/v1/openapi.json over HTTP', async () => {
@@ -115,5 +121,76 @@ describe('ExamGuard API Core Services', () => {
     assert.equal(res.passedCount, 2);
     assert.equal(res.totalCount, 2);
     assert.equal(res.cases[1].actualOutput, '[Hidden Passed]');
+  });
+
+  it('blocks filesystem access in JS sandbox and subprocess in Python sandbox', async () => {
+    const jsAttempt = await executeCodingSubmission({
+      language: 'javascript',
+      sourceCode: `const fs = require('fs'); console.log(fs.readFileSync('package.json','utf8'));`,
+      testCases: [{ id: 's1', input: '', expectedOutput: 'ok', isHidden: false, weight: 1 }],
+      timeLimitMs: 2000,
+    });
+    assert.equal(jsAttempt.passedCount, 0);
+    assert.ok(jsAttempt.cases[0].error?.includes('ERR_ACCESS_DENIED'));
+
+    const pyAttempt = await executeCodingSubmission({
+      language: 'python',
+      sourceCode: `import subprocess\nprint('ok')`,
+      testCases: [{ id: 's2', input: '', expectedOutput: 'ok', isHidden: false, weight: 1 }],
+      timeLimitMs: 2000,
+    });
+    assert.equal(pyAttempt.passedCount, 0);
+  });
+
+  it('rejects unauthenticated access to proctoring AI proxy endpoints', async () => {
+    const { app } = createApp();
+    const res = await request(app).post('/api/v1/proctoring/analyze/frame').send({});
+    assert.equal(res.status, 401);
+  });
+
+  it('computes server-authoritative timer and detects expired sessions', () => {
+    const now = 1_700_000_000_000;
+    const endAt = new Date(now + 120_000);
+    assert.equal(computeRemainingSeconds(endAt, now), 120);
+    assert.equal(isSessionExpired(endAt, now), false);
+    assert.equal(isSessionExpired(endAt, now + 126_000), true);
+    assert.equal(computeRemainingSeconds(endAt, now + 150_000), 0);
+  });
+
+  it('resolves offline sync and local answer recovery conflicts without clobbering newer revisions', () => {
+    const newerServer = {
+      questionId: 'q1',
+      selectedOptionIds: ['b'],
+      paletteStatus: 'ANSWERED' as const,
+      revisionCount: 3,
+      updatedAt: '2026-12-23T10:05:00.000Z',
+    };
+    const staleOffline = {
+      questionId: 'q1',
+      selectedOptionIds: ['a'],
+      paletteStatus: 'ANSWERED' as const,
+      revisionCount: 1,
+      updatedAt: '2026-12-23T10:01:00.000Z',
+    };
+
+    const conflict = mergeAnswerConflict(newerServer, staleOffline);
+    assert.equal(conflict.conflictResolved, true);
+    assert.deepEqual(conflict.winner.selectedOptionIds, ['b']);
+
+    const merged = mergeAnswerMapsPreferNewer(
+      { q1: newerServer },
+      {
+        q1: staleOffline,
+        q2: {
+          questionId: 'q2',
+          selectedOptionIds: ['c'],
+          paletteStatus: 'ANSWERED',
+          revisionCount: 1,
+          updatedAt: '2026-12-23T10:02:00.000Z',
+        },
+      },
+    );
+    assert.deepEqual(merged.q1.selectedOptionIds, ['b']);
+    assert.deepEqual(merged.q2.selectedOptionIds, ['c']);
   });
 });

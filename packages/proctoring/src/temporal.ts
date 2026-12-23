@@ -123,9 +123,32 @@ export class TemporalEventProcessor {
     const confirmedEvents: MonitoringEventRecord[] = [];
     const resolvedEventIds: string[] = [];
 
+    const hasFaceAbsenceOrCameraFailure = observations.some(
+      (o) => o.eventType === 'NO_FACE' || o.eventType === 'CAMERA_DISABLED',
+    );
+    const BEHAVIORAL_POSE_EVENTS = new Set<ProctoringEventType>([
+      'HEAD_TURN_LEFT',
+      'HEAD_TURN_RIGHT',
+      'HEAD_TURN_UP',
+      'HEAD_TURN_DOWN',
+      'GAZE_AWAY',
+    ]);
+
     for (const obs of observations) {
       const rule = this.ctx.policy.rules[obs.eventType] ?? DEFAULT_MONITORING_RULES[obs.eventType];
       if (!rule || !rule.enabled) continue;
+
+      // False-positive reduction: suppress pose/gaze signals during poor lighting, camera failure, or no-face
+      if (BEHAVIORAL_POSE_EVENTS.has(obs.eventType)) {
+        if (
+          hasFaceAbsenceOrCameraFailure ||
+          obs.technicalQuality.isTechnicalFailure ||
+          obs.technicalQuality.frameBrightness < 35
+        ) {
+          continue;
+        }
+      }
+
       if (obs.confidence < rule.minConfidence) continue;
 
       observedTypes.add(obs.eventType);
@@ -148,7 +171,8 @@ export class TemporalEventProcessor {
       existing.lastObservedMs = obs.observedAtMs;
       existing.consecutiveCount = nextCount;
       existing.maxConfidence = Math.max(existing.maxConfidence, obs.confidence);
-      existing.avgConfidence = (existing.avgConfidence * (nextCount - 1) + obs.confidence) / nextCount;
+      // Exponential moving average smoothing (reduces single-frame confidence spikes)
+      existing.avgConfidence = 0.6 * obs.confidence + 0.4 * existing.avgConfidence;
 
       const elapsedMs = existing.lastObservedMs - existing.firstObservedMs;
       const framesThreshold = rule.minDurationMs === 0 ? 1 : this.minConsecutiveFrames;
@@ -251,5 +275,126 @@ export function createDefaultCalibrationBaseline(): CalibrationBaseline {
     lightingScore: 0.8,
     faceConfidence: 0.9,
     calibratedAt: new Date().toISOString(),
+  };
+}
+
+export interface AdaptiveThresholdContext {
+  lightingScore: number;
+  gazeAccommodation?: boolean;
+  ambientAudioRms?: number;
+}
+
+/**
+ * Adaptively adjusts detection thresholds for environmental fairness (lighting, accommodations)
+ * without using any protected characteristics.
+ */
+export function computeAdaptiveThresholds(
+  base: { minConfidence: number; minDurationMs: number },
+  ctx: AdaptiveThresholdContext,
+): { minConfidence: number; minDurationMs: number; adjustmentReason: string[] } {
+  let minConfidence = base.minConfidence;
+  let minDurationMs = base.minDurationMs;
+  const reasons: string[] = [];
+
+  if (ctx.lightingScore < 0.45) {
+    minDurationMs += 1500;
+    minConfidence = Math.min(0.95, Number((minConfidence + 0.05).toFixed(2)));
+    reasons.push('Low-light buffer (+1.5s duration, +0.05 confidence)');
+  }
+  if (ctx.gazeAccommodation) {
+    minDurationMs += 2000;
+    reasons.push('Approved gaze accommodation (+2.0s duration)');
+  }
+  if (typeof ctx.ambientAudioRms === 'number' && ctx.ambientAudioRms > 0.08) {
+    minConfidence = Math.min(0.95, Number((minConfidence + 0.05).toFixed(2)));
+    reasons.push('Elevated ambient noise floor (+0.05 confidence)');
+  }
+
+  return { minConfidence, minDurationMs, adjustmentReason: reasons };
+}
+
+export interface CorrelatedIncidentCluster {
+  clusterId: string;
+  windowStart: string;
+  windowEnd: string;
+  eventTypes: ProctoringEventType[];
+  eventCount: number;
+  correlationScore: number;
+  explanation: string;
+}
+
+/**
+ * Correlates co-occurring signals within a rolling time window for prioritized human review.
+ */
+export function correlateTemporalIncidents(
+  events: Array<{ eventType: ProctoringEventType; startTimestamp: string; confidence: number }>,
+  windowMs = 15_000,
+): CorrelatedIncidentCluster[] {
+  if (events.length === 0) return [];
+  const sorted = [...events].sort(
+    (a, b) => new Date(a.startTimestamp).getTime() - new Date(b.startTimestamp).getTime(),
+  );
+
+  const clusters: CorrelatedIncidentCluster[] = [];
+  let bucket: typeof sorted = [sorted[0]];
+
+  for (let i = 1; i < sorted.length; i++) {
+    const prevMs = new Date(bucket[bucket.length - 1].startTimestamp).getTime();
+    const curMs = new Date(sorted[i].startTimestamp).getTime();
+    if (curMs - prevMs <= windowMs) {
+      bucket.push(sorted[i]);
+    } else {
+      if (bucket.length >= 2) {
+        const types = Array.from(new Set(bucket.map((e) => e.eventType)));
+        const avgConf = bucket.reduce((s, e) => s + e.confidence, 0) / bucket.length;
+        const score = Math.min(100, Math.round(types.length * 22 + bucket.length * 8 + avgConf * 20));
+        clusters.push({
+          clusterId: `corr_${clusters.length + 1}`,
+          windowStart: bucket[0].startTimestamp,
+          windowEnd: bucket[bucket.length - 1].startTimestamp,
+          eventTypes: types,
+          eventCount: bucket.length,
+          correlationScore: score,
+          explanation: `${bucket.length} signals (${types.join(', ')}) occurred within ${Math.round(windowMs / 1000)}s window; prioritized for human review.`,
+        });
+      }
+      bucket = [sorted[i]];
+    }
+  }
+
+  if (bucket.length >= 2) {
+    const types = Array.from(new Set(bucket.map((e) => e.eventType)));
+    const avgConf = bucket.reduce((s, e) => s + e.confidence, 0) / bucket.length;
+    const score = Math.min(100, Math.round(types.length * 22 + bucket.length * 8 + avgConf * 20));
+    clusters.push({
+      clusterId: `corr_${clusters.length + 1}`,
+      windowStart: bucket[0].startTimestamp,
+      windowEnd: bucket[bucket.length - 1].startTimestamp,
+      eventTypes: types,
+      eventCount: bucket.length,
+      correlationScore: score,
+      explanation: `${bucket.length} signals (${types.join(', ')}) occurred within ${Math.round(windowMs / 1000)}s window; prioritized for human review.`,
+    });
+  }
+
+  return clusters;
+}
+
+/**
+ * Generates an explainable alert breakdown for invigilators and candidate transparency logs.
+ */
+export function buildExplainableAlert(
+  event: Pick<MonitoringEventRecord, 'eventType' | 'durationMs' | 'confidence' | 'technicalQuality' | 'priorityScore'>,
+  threshold: { minConfidence: number; minDurationMs: number },
+) {
+  return {
+    eventType: event.eventType,
+    priorityScore: event.priorityScore,
+    factors: [
+      `Observed confidence ${(event.confidence * 100).toFixed(0)}% vs threshold ${(threshold.minConfidence * 100).toFixed(0)}%`,
+      `Observed duration ${(event.durationMs / 1000).toFixed(1)}s vs threshold ${(threshold.minDurationMs / 1000).toFixed(1)}s`,
+      `Frame brightness: ${event.technicalQuality.frameBrightness}; FPS: ${event.technicalQuality.fps}`,
+    ],
+    advisoryNote: 'AI signal only — requires human invigilator review before any determination.',
   };
 }

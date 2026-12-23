@@ -1,5 +1,26 @@
-import type { NextFunction, Request, Response } from 'express';
+import type { NextFunction, Request, Response, Router } from 'express';
 import { ZodError, type ZodSchema } from 'zod';
+
+/**
+ * Wraps all async route handlers on an Express 4 Router so rejected promises
+ * forward to `errorHandler` instead of hanging the HTTP connection.
+ */
+export function wrapRouterAsync(router: Router): Router {
+  const stack = (router as unknown as { stack?: Array<{ route?: { stack?: Array<{ handle: Function }> } }> }).stack;
+  if (!Array.isArray(stack)) return router;
+  for (const layer of stack) {
+    if (!layer.route?.stack) continue;
+    for (const routeLayer of layer.route.stack) {
+      const orig = routeLayer.handle;
+      if (orig.length < 4) {
+        routeLayer.handle = function wrapped(req: Request, res: Response, next: NextFunction) {
+          Promise.resolve(orig(req, res, next)).catch(next);
+        };
+      }
+    }
+  }
+  return router;
+}
 
 export function validateBody<T>(schema: ZodSchema<T>) {
   return (req: Request, res: Response, next: NextFunction): void => {
@@ -34,6 +55,18 @@ export function errorHandler(
         code: 'VALIDATION_ERROR',
         message: 'Invalid input data.',
         details: err.flatten(),
+      },
+      timestamp: new Date().toISOString(),
+    });
+    return;
+  }
+
+  if (typeof err === 'object' && err !== null && (err as { name?: string }).name === 'CastError') {
+    res.status(400).json({
+      success: false,
+      error: {
+        code: 'INVALID_ID',
+        message: 'Invalid identifier format.',
       },
       timestamp: new Date().toISOString(),
     });

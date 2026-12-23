@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('examGuardDesktop', {
   saveOfflinePackage: (args: { examId: string; payload: unknown; signature: string }) =>
     ipcRenderer.invoke('offline:savePackage', args),
   listOfflinePackages: () => ipcRenderer.invoke('offline:listPackages'),
+  getOfflineAnswers: (examId: string) => ipcRenderer.invoke('offline:getAnswers', examId),
   saveOfflineAnswer: (args: { examId: string; questionId: string; answer: unknown }) =>
     ipcRenderer.invoke('offline:saveAnswer', args),
   recordOfflineEvent: (args: { eventId: string; examId: string; event: unknown }) =>

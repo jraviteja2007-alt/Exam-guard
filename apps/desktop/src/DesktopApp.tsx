@@ -23,6 +23,7 @@ interface DesktopBridge {
   emergencyExit: (code: string) => Promise<{ unlocked: boolean }>;
   saveOfflinePackage: (args: { examId: string; payload: unknown; signature: string }) => Promise<{ saved: boolean }>;
   listOfflinePackages: () => Promise<Array<{ examId: string; payloadJson: string; downloadedAt: string }>>;
+  getOfflineAnswers: (examId: string) => Promise<Record<string, { selectedOptionIds?: string[] }>>;
   saveOfflineAnswer: (args: { examId: string; questionId: string; answer: unknown }) => Promise<{ saved: boolean }>;
   getPendingSync: (examId: string) => Promise<{ answers: unknown[]; events: unknown[]; submittedAt?: string }>;
   markOfflineSubmitted: (examId: string) => Promise<{ submitted: boolean }>;
@@ -55,12 +56,19 @@ export const DesktopApp: React.FC = () => {
       downloadedAt: string;
       payload: {
         exam: { id: string; title: string; durationMinutes: number };
-        questions: Array<{ id: string; title: string; prompt: string; options: Array<{ id: string; text: string }> }>;
+        questions: Array<{
+          id: string;
+          type?: string;
+          title: string;
+          prompt: string;
+          options?: Array<{ id: string; text: string }>;
+          codingConfig?: { allowedLanguages: string[]; starterCode: Record<string, string> };
+        }>;
       };
     }>
   >([]);
   const [activeExamId, setActiveExamId] = useState<string | null>(null);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [answers, setAnswers] = useState<Record<string, { selectedOptionIds?: string[]; textResponse?: string; numericResponse?: number; codeResponse?: { language: string; sourceCode: string } }>>({});
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [emergencyCode, setEmergencyCode] = useState('');
 
@@ -242,7 +250,15 @@ export const DesktopApp: React.FC = () => {
                     <div className="flex gap-2">
                       <Button
                         size="sm"
-                        onClick={() => {
+                        onClick={async () => {
+                          const saved = await window.examGuardDesktop?.getOfflineAnswers(pkg.examId);
+                          if (saved) {
+                            const restored: Record<string, { selectedOptionIds?: string[]; textResponse?: string; numericResponse?: number; codeResponse?: { language: string; sourceCode: string } }> = {};
+                            for (const [qId, ans] of Object.entries(saved)) {
+                              restored[qId] = ans as never;
+                            }
+                            setAnswers(restored);
+                          }
                           setActiveExamId(pkg.examId);
                           void window.examGuardDesktop?.setKioskMode(true);
                         }}
@@ -296,38 +312,114 @@ export const DesktopApp: React.FC = () => {
           </div>
 
           <div className="space-y-4">
-            {activePkg.payload.questions.map((q, idx) => (
-              <div key={q.id} className="rounded-lg border border-slate-200 p-4 space-y-2 dark:border-slate-800">
-                <p className="text-sm font-semibold">
-                  {idx + 1}. {q.title}
-                </p>
-                <p className="text-sm text-slate-600 dark:text-slate-300">{q.prompt}</p>
-                {q.options?.map((opt) => (
-                  <label key={opt.id} className="flex items-center gap-2 text-sm cursor-pointer">
+            {activePkg.payload.questions.map((q, idx) => {
+              const qType = q.type ?? 'MCQ';
+              const cur = answers[q.id] ?? {};
+              const persistAnswer = (patch: Partial<typeof cur>) => {
+                const nextVal = { ...cur, ...patch };
+                setAnswers((prev) => ({ ...prev, [q.id]: nextVal }));
+                void window.examGuardDesktop?.saveOfflineAnswer({
+                  examId: activePkg.examId,
+                  questionId: q.id,
+                  answer: {
+                    questionId: q.id,
+                    ...nextVal,
+                    paletteStatus: 'ANSWERED',
+                    revisionCount: 1,
+                    updatedAt: new Date().toISOString(),
+                  },
+                });
+              };
+
+              return (
+                <div key={q.id} className="rounded-lg border border-slate-200 p-4 space-y-2.5 dark:border-slate-800">
+                  <p className="text-sm font-semibold">
+                    {idx + 1}. {q.title} <span className="text-xs font-normal text-slate-500">({qType})</span>
+                  </p>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">{q.prompt}</p>
+
+                  {(qType === 'MCQ' || qType === 'TRUE_FALSE' || qType === 'IMAGE_BASED') &&
+                    q.options?.map((opt) => (
+                      <label key={opt.id} className="flex items-center gap-2 text-sm cursor-pointer">
+                        <input
+                          type="radio"
+                          name={`desk-${q.id}`}
+                          checked={cur.selectedOptionIds?.[0] === opt.id}
+                          onChange={() => persistAnswer({ selectedOptionIds: [opt.id] })}
+                        />
+                        <span>{opt.text}</span>
+                      </label>
+                    ))}
+
+                  {qType === 'MSQ' &&
+                    q.options?.map((opt) => {
+                      const selected = cur.selectedOptionIds ?? [];
+                      const isChecked = selected.includes(opt.id);
+                      return (
+                        <label key={opt.id} className="flex items-center gap-2 text-sm cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => {
+                              const next = isChecked
+                                ? selected.filter((id) => id !== opt.id)
+                                : [...selected, opt.id];
+                              persistAnswer({ selectedOptionIds: next });
+                            }}
+                          />
+                          <span>{opt.text}</span>
+                        </label>
+                      );
+                    })}
+
+                  {qType === 'NUMERICAL' && (
                     <input
-                      type="radio"
-                      name={`desk-${q.id}`}
-                      checked={answers[q.id] === opt.id}
-                      onChange={() => {
-                        setAnswers((prev) => ({ ...prev, [q.id]: opt.id }));
-                        void window.examGuardDesktop?.saveOfflineAnswer({
-                          examId: activePkg.examId,
-                          questionId: q.id,
-                          answer: {
-                            questionId: q.id,
-                            selectedOptionIds: [opt.id],
-                            paletteStatus: 'ANSWERED',
-                            revisionCount: 1,
-                            updatedAt: new Date().toISOString(),
-                          },
-                        });
-                      }}
+                      type="number"
+                      step="any"
+                      value={cur.numericResponse ?? ''}
+                      onChange={(e) =>
+                        persistAnswer({
+                          numericResponse: e.target.value === '' ? undefined : Number(e.target.value),
+                        })
+                      }
+                      placeholder="Enter numerical answer"
+                      className="h-10 w-56 rounded-lg border border-slate-300 px-3 text-sm dark:border-slate-700 dark:bg-slate-900"
                     />
-                    <span>{opt.text}</span>
-                  </label>
-                ))}
-              </div>
-            ))}
+                  )}
+
+                  {(qType === 'SHORT_ANSWER' || qType === 'DESCRIPTIVE') && (
+                    <textarea
+                      rows={qType === 'DESCRIPTIVE' ? 5 : 2}
+                      value={cur.textResponse ?? ''}
+                      onChange={(e) => persistAnswer({ textResponse: e.target.value })}
+                      placeholder="Type your response..."
+                      className="w-full rounded-lg border border-slate-300 p-2.5 text-sm dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  )}
+
+                  {qType === 'CODING' && (
+                    <textarea
+                      rows={7}
+                      spellCheck={false}
+                      value={
+                        cur.codeResponse?.sourceCode ??
+                        q.codingConfig?.starterCode?.javascript ??
+                        ''
+                      }
+                      onChange={(e) =>
+                        persistAnswer({
+                          codeResponse: {
+                            language: cur.codeResponse?.language ?? 'javascript',
+                            sourceCode: e.target.value,
+                          },
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-slate-950 p-3 font-mono text-xs text-slate-100"
+                    />
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           <div className="flex justify-end">

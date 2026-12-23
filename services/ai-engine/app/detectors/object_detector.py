@@ -8,6 +8,7 @@ from ..schemas import BoundingBox, SignalObservation
 class PhoneObjectDetector:
     """
     Mobile Phone Object Detector using ONNX Runtime (YOLOv8n COCO class 67 = cell phone).
+    Includes NMS and area/aspect sanity filtering to reduce false positives.
     When `models/yolov8n.onnx` is not present locally, reports `model_loaded = False`
     and never fabricates phone detections.
     """
@@ -37,6 +38,63 @@ class PhoneObjectDetector:
             self.session = None
             self.model_loaded = False
 
+    def postprocess_yolo_predictions(
+        self,
+        preds: np.ndarray,
+        frame_width: int,
+        frame_height: int,
+        conf_threshold: float = 0.45,
+    ) -> Tuple[List[BoundingBox], List[SignalObservation]]:
+        if preds.ndim == 2 and preds.shape[0] == 84:
+            preds = preds.T  # (8400, 84)
+
+        class_scores = preds[:, 4:]
+        phone_scores = class_scores[:, self.CELL_PHONE_COCO_ID]
+        matches = np.where(phone_scores >= conf_threshold)[0]
+        if len(matches) == 0:
+            return [], []
+
+        raw_boxes: List[List[int]] = []
+        raw_confs: List[float] = []
+        for idx in matches:
+            cx, cy, bw, bh = preds[idx, :4]
+            nw = float(np.clip(bw / 640.0, 0.0, 1.0))
+            nh = float(np.clip(bh / 640.0, 0.0, 1.0))
+            area = nw * nh
+            # Reject tiny noise (<0.4% of frame) or full-frame artifacts (>80%)
+            if area < 0.004 or area > 0.80:
+                continue
+            x1 = int(np.clip((cx - bw / 2), 0, 640))
+            y1 = int(np.clip((cy - bh / 2), 0, 640))
+            raw_boxes.append([x1, y1, int(bw), int(bh)])
+            raw_confs.append(float(phone_scores[idx]))
+
+        if not raw_boxes:
+            return [], []
+
+        indices = cv2.dnn.NMSBoxes(raw_boxes, raw_confs, conf_threshold, 0.45)
+        if len(indices) == 0:
+            return [], []
+
+        best_i = int(np.asarray(indices).flatten()[0])
+        bx, by, bw_px, bh_px = raw_boxes[best_i]
+        conf = raw_confs[best_i]
+
+        box = BoundingBox(
+            label="cell_phone",
+            confidence=round(conf, 3),
+            x=round(bx / 640.0, 4),
+            y=round(by / 640.0, 4),
+            w=round(bw_px / 640.0, 4),
+            h=round(bh_px / 640.0, 4),
+        )
+        obs = SignalObservation(
+            event_type="PHONE_DETECTED",
+            confidence=round(conf, 3),
+            details={"frame_width": frame_width, "frame_height": frame_height, "detector": self.backend_name},
+        )
+        return [box], [obs]
+
     def detect(
         self, frame_bgr: np.ndarray, conf_threshold: float = 0.45
     ) -> Tuple[List[BoundingBox], List[SignalObservation]]:
@@ -50,42 +108,4 @@ class PhoneObjectDetector:
 
         outputs = self.session.run(None, {self.input_name: blob})
         preds = np.squeeze(outputs[0])
-        if preds.ndim == 2 and preds.shape[0] == 84:
-            preds = preds.T  # (8400, 84)
-
-        boxes: List[BoundingBox] = []
-        observations: List[SignalObservation] = []
-
-        # YOLOv8 output: [cx, cy, bw, bh, 80 class scores]
-        class_scores = preds[:, 4:]
-        phone_scores = class_scores[:, self.CELL_PHONE_COCO_ID]
-        matches = np.where(phone_scores >= conf_threshold)[0]
-
-        if len(matches) > 0:
-            best_idx = matches[int(np.argmax(phone_scores[matches]))]
-            cx, cy, bw, bh = preds[best_idx, :4]
-            conf = float(phone_scores[best_idx])
-            x1 = float(np.clip((cx - bw / 2) / 640.0, 0.0, 1.0))
-            y1 = float(np.clip((cy - bh / 2) / 640.0, 0.0, 1.0))
-            nw = float(np.clip(bw / 640.0, 0.0, 1.0))
-            nh = float(np.clip(bh / 640.0, 0.0, 1.0))
-
-            boxes.append(
-                BoundingBox(
-                    label="cell_phone",
-                    confidence=round(conf, 3),
-                    x=round(x1, 4),
-                    y=round(y1, 4),
-                    w=round(nw, 4),
-                    h=round(nh, 4),
-                )
-            )
-            observations.append(
-                SignalObservation(
-                    event_type="PHONE_DETECTED",
-                    confidence=round(conf, 3),
-                    details={"frame_width": w, "frame_height": h, "detector": self.backend_name},
-                )
-            )
-
-        return boxes, observations
+        return self.postprocess_yolo_predictions(preds, w, h, conf_threshold)

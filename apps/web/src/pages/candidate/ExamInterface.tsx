@@ -27,7 +27,7 @@ import {
 import { AlertBanner, Button, Card, Dialog, StatusBadge } from '@examguard/ui';
 import { useAuth } from '../../context/AuthContext';
 import { useSocket } from '../../context/SocketContext';
-import { AI_ENGINE_URL, apiFetch } from '../../lib/api';
+import { apiFetch } from '../../lib/api';
 
 interface LoadedExamPayload {
   _id: string;
@@ -102,7 +102,16 @@ export const ExamInterface: React.FC = () => {
         const localCacheKey = `examguard_answers_${sessionData.session._id}`;
         const cachedRaw = localStorage.getItem(localCacheKey);
         const cachedAnswers = cachedRaw ? (JSON.parse(cachedRaw) as Record<string, CandidateAnswer>) : {};
-        const merged = { ...(sessionData.session.answers ?? {}), ...cachedAnswers };
+        const serverAnswers = sessionData.session.answers ?? {};
+        const merged: Record<string, CandidateAnswer> = { ...serverAnswers };
+        for (const [qId, localAns] of Object.entries(cachedAnswers)) {
+          const srv = merged[qId];
+          const srvTime = srv ? Date.parse(srv.updatedAt || '') || 0 : 0;
+          const locTime = Date.parse(localAns.updatedAt || '') || 0;
+          if (!srv || locTime > srvTime || (locTime === srvTime && localAns.revisionCount >= srv.revisionCount)) {
+            merged[qId] = localAns;
+          }
+        }
         setAnswers(merged);
 
         const rules = examData.monitoringPolicyId?.rules ?? DEFAULT_MONITORING_RULES;
@@ -189,9 +198,23 @@ export const ExamInterface: React.FC = () => {
     };
   }, [sessionId, cameraOk, handleSubmitExam]);
 
-  // Network listeners
+  // Network listeners & automatic offline-cache flush on reconnect
   useEffect(() => {
-    const onUp = () => setOnline(true);
+    const onUp = () => {
+      setOnline(true);
+      if (sessionId) {
+        const cachedRaw = localStorage.getItem(`examguard_answers_${sessionId}`);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw) as Record<string, CandidateAnswer>;
+          for (const ans of Object.values(cached)) {
+            void apiFetch(`/sessions/${sessionId}/answers`, {
+              method: 'PUT',
+              body: JSON.stringify(ans),
+            }).catch(() => {});
+          }
+        }
+      }
+    };
     const onDown = () => {
       setOnline(false);
       setCalmWarning('Your internet connection was interrupted. Answers are saved locally and will sync automatically.');
@@ -202,7 +225,7 @@ export const ExamInterface: React.FC = () => {
       window.removeEventListener('online', onUp);
       window.removeEventListener('offline', onDown);
     };
-  }, []);
+  }, [sessionId]);
 
   // Webcam + AI Engine + Browser Activity Monitoring loop
   useEffect(() => {
@@ -275,17 +298,18 @@ export const ExamInterface: React.FC = () => {
       const frameBase64 = canvas.toDataURL('image/jpeg', 0.72);
 
       try {
-        const res = await fetch(`${AI_ENGINE_URL}/api/v1/analyze/frame`, {
+        const data = await apiFetch<{
+          quality: { brightness: number; blur_score: number; is_technical_failure: boolean; failure_reason?: string };
+          latency_ms: number;
+          observations?: Array<{ event_type: CandidateAnswer['paletteStatus'] & never; confidence: number }>;
+        }>('/proctoring/analyze/frame', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             session_id: sessionId,
             frame_base64: frameBase64,
             gaze_accommodation: Boolean(user?.accommodations?.gazeAccommodation),
           }),
         });
-        if (!res.ok) return;
-        const data = await res.json();
         const quality = buildTechnicalQualityBaseline({
           frameBrightness: data.quality.brightness,
           blurScore: data.quality.blur_score,

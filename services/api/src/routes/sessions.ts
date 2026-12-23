@@ -13,6 +13,11 @@ import { QuestionModel } from '../models/Question.js';
 import { UserModel } from '../models/User.js';
 import { evaluateExamAnswers } from '../services/evaluation.js';
 import { executeCodingSubmission } from '../services/sandboxRunner.js';
+import {
+  computeRemainingSeconds,
+  isSessionExpired,
+  mergeAnswerConflict,
+} from '../services/sessionReliability.js';
 import { saveEncryptedEvidence } from '../services/storage.js';
 
 export const sessionRouter = Router();
@@ -111,6 +116,10 @@ sessionRouter.post('/sessions/:id/acknowledge', requireAuth, async (req: Request
     return;
   }
   if (req.auth!.role === 'CANDIDATE' && session.candidateId.toString() !== req.auth!.userId) {
+    fail(res, 403, 'FORBIDDEN', 'Access denied.');
+    return;
+  }
+  if (req.auth!.role === 'CANDIDATE' && session.candidateId.toString() !== req.auth!.userId) {
     fail(res, 403, 'FORBIDDEN', 'Cannot modify another candidate session.');
     return;
   }
@@ -135,6 +144,10 @@ sessionRouter.post('/sessions/:id/calibrate', requireAuth, async (req: Request, 
   const session = await ExamSessionModel.findOne({ _id: req.params.id, organizationId: orgId });
   if (!session) {
     fail(res, 404, 'NOT_FOUND', 'Session not found.');
+    return;
+  }
+  if (req.auth!.role === 'CANDIDATE' && session.candidateId.toString() !== req.auth!.userId) {
+    fail(res, 403, 'FORBIDDEN', 'Access denied.');
     return;
   }
   if (req.auth!.role === 'CANDIDATE' && session.candidateId.toString() !== req.auth!.userId) {
@@ -169,6 +182,10 @@ sessionRouter.post('/sessions/:id/start', requireAuth, async (req: Request, res:
   const session = await ExamSessionModel.findOne({ _id: req.params.id, organizationId: orgId });
   if (!session) {
     fail(res, 404, 'NOT_FOUND', 'Session not found.');
+    return;
+  }
+  if (req.auth!.role === 'CANDIDATE' && session.candidateId.toString() !== req.auth!.userId) {
+    fail(res, 403, 'FORBIDDEN', 'Access denied.');
     return;
   }
   if (req.auth!.role === 'CANDIDATE' && session.candidateId.toString() !== req.auth!.userId) {
@@ -245,6 +262,10 @@ sessionRouter.put(
       fail(res, 409, 'SESSION_CLOSED', 'Cannot modify answers after submission.');
       return;
     }
+    if (isSessionExpired(session.authorizedEndAt)) {
+      fail(res, 409, 'SESSION_EXPIRED', 'Authorized examination time has expired.');
+      return;
+    }
 
     const body = req.body as z.infer<typeof answerSchema>;
     const existing = session.answers.get(body.questionId);
@@ -256,9 +277,7 @@ sessionRouter.put(
     session.lastHeartbeatAt = new Date();
     await session.save();
 
-    const remainingSeconds = session.authorizedEndAt
-      ? Math.max(0, Math.floor((session.authorizedEndAt.getTime() - Date.now()) / 1000))
-      : 0;
+    const remainingSeconds = computeRemainingSeconds(session.authorizedEndAt);
 
     ok(res, { saved: true, questionId: body.questionId, remainingSeconds });
   },
@@ -275,6 +294,10 @@ sessionRouter.post('/sessions/:id/code/run', requireAuth, async (req: Request, r
   const session = await ExamSessionModel.findOne({ _id: req.params.id, organizationId: orgId });
   if (!session) {
     fail(res, 404, 'NOT_FOUND', 'Session not found.');
+    return;
+  }
+  if (req.auth!.role === 'CANDIDATE' && session.candidateId.toString() !== req.auth!.userId) {
+    fail(res, 403, 'FORBIDDEN', 'Access denied.');
     return;
   }
   const question = await QuestionModel.findOne({ _id: questionId, organizationId: orgId });
@@ -303,6 +326,10 @@ sessionRouter.post('/sessions/:id/heartbeat', requireAuth, async (req: Request, 
   const session = await ExamSessionModel.findOne({ _id: req.params.id, organizationId: orgId });
   if (!session) {
     fail(res, 404, 'NOT_FOUND', 'Session not found.');
+    return;
+  }
+  if (req.auth!.role === 'CANDIDATE' && session.candidateId.toString() !== req.auth!.userId) {
+    fail(res, 403, 'FORBIDDEN', 'Access denied.');
     return;
   }
 
@@ -335,6 +362,10 @@ sessionRouter.post('/sessions/:id/submit', requireAuth, async (req: Request, res
     fail(res, 403, 'FORBIDDEN', 'Access denied.');
     return;
   }
+  if (req.auth!.role === 'CANDIDATE' && session.candidateId.toString() !== req.auth!.userId) {
+    fail(res, 403, 'FORBIDDEN', 'Access denied.');
+    return;
+  }
 
   // Duplicate submission protection
   if (session.status === 'SUBMITTED' || session.status === 'AUTO_SUBMITTED') {
@@ -349,9 +380,29 @@ sessionRouter.post('/sessions/:id/submit', requireAuth, async (req: Request, res
     return;
   }
 
-  session.status = autoSubmitted ? 'AUTO_SUBMITTED' : 'SUBMITTED';
-  session.submittedAt = new Date();
-  await session.save();
+  // Atomic transition prevents race-condition duplicate submissions on double-click + auto-submit
+  const claimed = await ExamSessionModel.findOneAndUpdate(
+    {
+      _id: session._id,
+      organizationId: orgId,
+      status: { $nin: ['SUBMITTED', 'AUTO_SUBMITTED'] },
+    },
+    {
+      $set: {
+        status: autoSubmitted ? 'AUTO_SUBMITTED' : 'SUBMITTED',
+        submittedAt: new Date(),
+      },
+    },
+    { new: true },
+  );
+
+  if (!claimed) {
+    const existingResult = await ExamResultModel.findOne({ sessionId: session._id });
+    ok(res, { alreadySubmitted: true, session, result: existingResult });
+    return;
+  }
+  session.status = claimed.status;
+  session.submittedAt = claimed.submittedAt;
 
   const questions = await QuestionModel.find({ _id: { $in: exam.questionIds } });
   const evalSummary = evaluateExamAnswers({
@@ -521,11 +572,25 @@ sessionRouter.post('/sync/offline', requireAuth, async (req: Request, res: Respo
   }
 
   let answersSynced = 0;
+  let conflictsResolved = 0;
   for (const item of answers ?? []) {
-    session.answers.set(item.questionId, item.answer as never);
-    answersSynced += 1;
+    const existingAns = session.answers.get(item.questionId);
+    const { winner, conflictResolved } = mergeAnswerConflict(
+      existingAns,
+      item.answer as never,
+    );
+    if (conflictResolved) {
+      conflictsResolved += 1;
+    } else {
+      session.answers.set(item.questionId, winner);
+      answersSynced += 1;
+    }
   }
-  if (submittedAt && session.status !== 'SUBMITTED') {
+  if (
+    submittedAt &&
+    session.status !== 'SUBMITTED' &&
+    session.status !== 'AUTO_SUBMITTED'
+  ) {
     session.status = 'SUBMITTED';
     session.submittedAt = new Date(submittedAt);
   }
@@ -585,8 +650,8 @@ sessionRouter.post('/sync/offline', requireAuth, async (req: Request, res: Respo
     answersSynced,
     eventsSynced,
     evidenceSynced,
-    status: 'COMPLETED',
+    status: conflictsResolved > 0 ? 'CONFLICT_RESOLVED' : 'COMPLETED',
   });
 
-  ok(res, { deduplicated: false, syncRecord }, 201);
+  ok(res, { deduplicated: false, conflictsResolved, syncRecord }, 201);
 });

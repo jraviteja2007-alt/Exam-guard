@@ -148,12 +148,14 @@ export const ExamOnboardingFlow: React.FC = () => {
       ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
       const frameBase64 = canvas.toDataURL('image/jpeg', 0.8);
       try {
-        const res = await fetch(`${AI_ENGINE_URL}/api/v1/calibrate`, {
+        const data = await apiFetch<{
+          ready: boolean;
+          failure_reasons: string[];
+          baseline?: Record<string, number>;
+        }>('/proctoring/calibrate', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ session_id: initData.session._id, frame_base64: frameBase64 }),
         });
-        const data = await res.json();
         setCalibrationResult(data);
         if (data.ready && data.baseline) {
           await apiFetch(`/sessions/${initData.session._id}/calibrate`, {

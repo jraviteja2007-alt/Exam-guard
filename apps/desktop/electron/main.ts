@@ -1,16 +1,46 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, ipcMain, screen } from 'electron';
+import { app, BrowserWindow, ipcMain, safeStorage, screen } from 'electron';
 import { EncryptedSqliteStore } from './offlineStore.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let mainWindow: BrowserWindow | null = null;
 let store: EncryptedSqliteStore;
 
+async function loadOrCreateVaultKey(userDataDir: string): Promise<Buffer> {
+  if (process.env.ENCRYPTION_KEY_HEX && /^[0-9a-fA-F]{64}$/.test(process.env.ENCRYPTION_KEY_HEX)) {
+    return Buffer.from(process.env.ENCRYPTION_KEY_HEX, 'hex');
+  }
+
+  const keyFile = path.join(userDataDir, 'vault.key');
+  try {
+    const raw = await fs.readFile(keyFile);
+    if (safeStorage.isEncryptionAvailable()) {
+      const hex = safeStorage.decryptString(raw);
+      return Buffer.from(hex, 'hex');
+    }
+    return Buffer.from(raw.toString('utf8').trim(), 'hex');
+  } catch {
+    const randomKey = crypto.randomBytes(32);
+    await fs.mkdir(userDataDir, { recursive: true });
+    if (safeStorage.isEncryptionAvailable()) {
+      const encrypted = safeStorage.encryptString(randomKey.toString('hex'));
+      await fs.writeFile(keyFile, encrypted, { mode: 0o600 });
+    } else {
+      await fs.writeFile(keyFile, randomKey.toString('hex'), { mode: 0o600 });
+    }
+    return randomKey;
+  }
+}
+
 function verifyPackageIntegrity(payload: unknown, signature: string): boolean {
-  const secret = process.env.PACKAGE_SIGNING_SECRET || 'examguard-dev-package-hmac-secret-key';
+  const secret = process.env.PACKAGE_SIGNING_SECRET;
+  if (!secret || secret.length < 16) {
+    return false;
+  }
   const expected = crypto.createHmac('sha256', secret).update(JSON.stringify(payload)).digest('hex');
   try {
     return crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
@@ -20,7 +50,9 @@ function verifyPackageIntegrity(payload: unknown, signature: string): boolean {
 }
 
 async function createWindow() {
-  store = new EncryptedSqliteStore(app.getPath('userData'), process.env.ENCRYPTION_KEY_HEX);
+  const userDataDir = app.getPath('userData');
+  const vaultKey = await loadOrCreateVaultKey(userDataDir);
+  store = new EncryptedSqliteStore(userDataDir, vaultKey);
   await store.init();
 
   mainWindow = new BrowserWindow({
@@ -68,8 +100,16 @@ ipcMain.handle('kiosk:set', (_e, enabled: unknown) => {
 });
 
 ipcMain.handle('kiosk:emergencyExit', (_e, recoveryCode: unknown) => {
-  const expected = process.env.DESKTOP_EMERGENCY_CODE || 'TECH-RECOVER-2026';
-  if (recoveryCode !== expected || !mainWindow) {
+  const expectedHash = process.env.DESKTOP_EMERGENCY_CODE_HASH;
+  if (typeof recoveryCode !== 'string' || !expectedHash || !mainWindow) {
+    return { unlocked: false };
+  }
+  const actualHash = crypto.createHash('sha256').update(recoveryCode).digest('hex');
+  try {
+    if (!crypto.timingSafeEqual(Buffer.from(actualHash, 'hex'), Buffer.from(expectedHash, 'hex'))) {
+      return { unlocked: false };
+    }
+  } catch {
     return { unlocked: false };
   }
   mainWindow.setAlwaysOnTop(false);
@@ -83,13 +123,14 @@ ipcMain.handle('offline:savePackage', async (_e, args: { examId: string; payload
   }
   const verified = verifyPackageIntegrity(args.payload, args.signature);
   if (!verified) {
-    throw new Error('Offline package signature verification failed (tampered or mismatched secret).');
+    throw new Error('Offline package signature verification failed or PACKAGE_SIGNING_SECRET is unconfigured.');
   }
   await store.savePackage(args.examId, JSON.stringify(args.payload), args.signature);
   return { saved: true, verified: true };
 });
 
 ipcMain.handle('offline:listPackages', () => store.listPackages());
+ipcMain.handle('offline:getAnswers', (_e, examId: string) => store.getSavedAnswers(examId));
 
 ipcMain.handle('offline:saveAnswer', async (_e, args: { examId: string; questionId: string; answer: unknown }) => {
   if (!args?.examId || !args?.questionId) throw new Error('Invalid answer arguments');

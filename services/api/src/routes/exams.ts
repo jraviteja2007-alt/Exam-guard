@@ -325,6 +325,13 @@ examRouter.get('/exams/:id', requireAuth, async (req: Request, res: Response) =>
     fail(res, 404, 'NOT_FOUND', 'Examination not found.');
     return;
   }
+  if (
+    req.auth!.role === 'CANDIDATE' &&
+    !exam.assignedCandidateIds.some((id) => id.toString() === req.auth!.userId)
+  ) {
+    fail(res, 403, 'NOT_ASSIGNED', 'You are not assigned to this examination.');
+    return;
+  }
   ok(res, exam);
 });
 

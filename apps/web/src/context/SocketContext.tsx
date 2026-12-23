@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import { SOCKET_URL } from '../lib/api';
+import { getStoredTokens, SOCKET_URL } from '../lib/api';
 import { useAuth } from './AuthContext';
 
 const SocketContext = createContext<Socket | null>(null);
@@ -10,12 +10,14 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [socket, setSocket] = useState<Socket | null>(null);
 
   useEffect(() => {
-    if (!user) {
+    const { accessToken } = getStoredTokens();
+    if (!user || !accessToken) {
       setSocket(null);
       return;
     }
 
     const s = io(SOCKET_URL, {
+      auth: { token: accessToken },
       transports: ['websocket', 'polling'],
       reconnectionAttempts: 10,
     });

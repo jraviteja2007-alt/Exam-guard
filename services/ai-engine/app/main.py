@@ -1,7 +1,8 @@
+import hmac
 import os
 import time
 import cv2
-from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import AI_FRAME_TARGET_WIDTH, AI_INTERNAL_API_KEY
@@ -36,6 +37,15 @@ phone_detector = PhoneObjectDetector()
 audio_detector = AudioVadDetector()
 
 
+def verify_internal_key(
+    x_internal_key: str = Header(default="", alias="X-ExamGuard-Internal-Key"),
+) -> None:
+    if not AI_INTERNAL_API_KEY:
+        raise HTTPException(status_code=503, detail="AI service internal key is not configured")
+    if not x_internal_key or not hmac.compare_digest(x_internal_key, AI_INTERNAL_API_KEY):
+        raise HTTPException(status_code=403, detail="Unauthorized: invalid or missing internal API key")
+
+
 def _resize_frame(frame_bgr):
     h, w = frame_bgr.shape[:2]
     if w <= AI_FRAME_TARGET_WIDTH:
@@ -58,7 +68,7 @@ def health():
     }
 
 
-@app.get("/api/v1/models")
+@app.get("/api/v1/models", dependencies=[Depends(verify_internal_key)])
 def list_models():
     return {
         "face_head_gaze": {
@@ -77,7 +87,7 @@ def list_models():
     }
 
 
-@app.post("/api/v1/calibrate")
+@app.post("/api/v1/calibrate", dependencies=[Depends(verify_internal_key)])
 def calibrate(req: FrameAnalysisRequest):
     t0 = time.perf_counter()
     try:
@@ -128,13 +138,12 @@ def calibrate(req: FrameAnalysisRequest):
     }
 
 
-@app.post("/api/v1/analyze/frame", response_model=FrameAnalysisResponse)
-def analyze_frame(
-    req: FrameAnalysisRequest,
-    x_internal_key: str = Header(default="", alias="X-ExamGuard-Internal-Key"),
-):
-    if AI_INTERNAL_API_KEY and x_internal_key and x_internal_key != AI_INTERNAL_API_KEY:
-        raise HTTPException(status_code=403, detail="Invalid internal API key")
+@app.post(
+    "/api/v1/analyze/frame",
+    response_model=FrameAnalysisResponse,
+    dependencies=[Depends(verify_internal_key)],
+)
+def analyze_frame(req: FrameAnalysisRequest):
 
     t0 = time.perf_counter()
     try:
@@ -167,7 +176,11 @@ def analyze_frame(
     )
 
 
-@app.post("/api/v1/analyze/audio", response_model=AudioAnalysisResponse)
+@app.post(
+    "/api/v1/analyze/audio",
+    response_model=AudioAnalysisResponse,
+    dependencies=[Depends(verify_internal_key)],
+)
 def analyze_audio(req: AudioAnalysisRequest):
     t0 = time.perf_counter()
     rms, ratio, prob, observations = audio_detector.analyze(
@@ -188,6 +201,10 @@ def analyze_audio(req: AudioAnalysisRequest):
 
 @app.websocket("/ws/stream")
 async def websocket_stream(ws: WebSocket):
+    key = ws.headers.get("x-examguard-internal-key", "") or ws.query_params.get("key", "")
+    if not AI_INTERNAL_API_KEY or not key or not hmac.compare_digest(key, AI_INTERNAL_API_KEY):
+        await ws.close(code=1008)
+        return
     await ws.accept()
     try:
         while True:

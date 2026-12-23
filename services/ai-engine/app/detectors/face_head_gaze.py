@@ -50,6 +50,17 @@ class FaceHeadGazeDetector:
         except Exception:
             self.landmarker = None
 
+    def _preprocess_lighting(self, frame_bgr: np.ndarray) -> np.ndarray:
+        """Apply CLAHE luminance equalization in LAB space for dim/backlit frames."""
+        lab = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2LAB)
+        l_chan, a_chan, b_chan = cv2.split(lab)
+        mean_l = float(np.mean(l_chan))
+        if mean_l < 95.0:
+            clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
+            l_chan = clahe.apply(l_chan)
+            return cv2.cvtColor(cv2.merge((l_chan, a_chan, b_chan)), cv2.COLOR_LAB2BGR)
+        return frame_bgr
+
     def analyze(
         self,
         frame_bgr: np.ndarray,
@@ -73,9 +84,10 @@ class FaceHeadGazeDetector:
                 ],
             )
 
+        enhanced_bgr = self._preprocess_lighting(frame_bgr)
         if self.landmarker is not None:
-            return self._analyze_mediapipe(frame_bgr, w, h, calibration, gaze_accommodation)
-        return self._analyze_opencv(frame_bgr, w, h, calibration, gaze_accommodation)
+            return self._analyze_mediapipe(enhanced_bgr, w, h, calibration, gaze_accommodation)
+        return self._analyze_opencv(enhanced_bgr, w, h, calibration, gaze_accommodation)
 
     def _analyze_mediapipe(
         self,
@@ -130,17 +142,25 @@ class FaceHeadGazeDetector:
         lms = result.face_landmarks[0]
         head_pose = self._estimate_head_pose_from_landmarks(lms, w, h)
 
-        # Iris / eye-corner normalized gaze approximation when iris landmarks exist (478 landmarks)
+        # Bilateral iris gaze estimation with blink/eyelid-openness guard (478 landmarks)
+        blink_detected = False
         if len(lms) >= 474:
-            left_iris_x = lms[468].x
-            left_inner, left_outer = lms[133].x, lms[33].x
-            span = max(1e-4, abs(left_inner - left_outer))
-            gaze_x = float(np.clip((left_iris_x - min(left_inner, left_outer)) / span, 0.0, 1.0))
-            gaze_y = float(np.clip(lms[468].y, 0.0, 1.0))
+            left_span_x = max(1e-4, abs(lms[133].x - lms[33].x))
+            left_gx = float(np.clip((lms[468].x - min(lms[133].x, lms[33].x)) / left_span_x, 0.0, 1.0))
+            left_open = abs(lms[159].y - lms[145].y) / left_span_x
+
+            right_span_x = max(1e-4, abs(lms[263].x - lms[362].x))
+            right_gx = float(np.clip((lms[473].x - min(lms[362].x, lms[263].x)) / right_span_x, 0.0, 1.0))
+            right_open = abs(lms[386].y - lms[374].y) / right_span_x
+
+            avg_open = (left_open + right_open) / 2.0
+            blink_detected = avg_open < 0.08
+            gaze_x = (left_gx + right_gx) / 2.0
+            gaze_y = float(np.clip((lms[468].y + lms[473].y) / 2.0, 0.0, 1.0))
             gaze = {"x": round(gaze_x, 3), "y": round(gaze_y, 3)}
 
         self._append_pose_and_gaze_observations(
-            head_pose, gaze, calibration, gaze_accommodation, observations
+            head_pose, gaze, calibration, gaze_accommodation or blink_detected, observations
         )
         return face_count, head_pose, gaze, boxes, observations
 

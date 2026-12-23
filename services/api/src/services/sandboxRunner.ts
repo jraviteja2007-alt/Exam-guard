@@ -19,10 +19,23 @@ export interface SandboxExecutionResult {
   }>;
 }
 
+const PYTHON_SANDBOX_WRAPPER = `
+import builtins, sys
+for mod in ("subprocess", "socket", "http", "urllib", "ctypes", "shutil", "multiprocessing"):
+    sys.modules[mod] = None
+import os as _os
+for attr in ("system", "popen", "spawnl", "spawnv", "execv", "execl", "fork", "kill", "remove", "unlink", "rmdir"):
+    if hasattr(_os, attr):
+        delattr(_os, attr)
+with open(sys.argv[1], "r", encoding="utf-8") as _f:
+    _code = _f.read()
+exec(compile(_code, "solution.py", "exec"), {"__name__": "__main__"})
+`;
+
 /**
  * Isolated temporary subprocess runner for coding test cases.
- * Uses stripped environment variables, strict timeout, and temporary directory cleanup.
- * Note: For internet-facing multi-tenant production, deploy an OS-level container/microVM runner (e.g. gVisor/Firecracker).
+ * - JavaScript runs with Node `--permission` (blocks filesystem read/write, child_process, worker_threads) and empty env.
+ * - Python runs with `-I -S` via a module-blocking wrapper and empty env.
  */
 export async function executeCodingSubmission(params: {
   language: 'javascript' | 'python';
@@ -39,6 +52,11 @@ export async function executeCodingSubmission(params: {
     const scriptPath = path.join(workDir, `solution.${ext}`);
     await fs.writeFile(scriptPath, params.sourceCode, 'utf8');
 
+    const wrapperPath = path.join(workDir, 'runner.py');
+    if (params.language === 'python') {
+      await fs.writeFile(wrapperPath, PYTHON_SANDBOX_WRAPPER, 'utf8');
+    }
+
     const pythonBin =
       process.env.PYTHON_SANDBOX_BIN ||
       (process.platform === 'win32'
@@ -51,8 +69,8 @@ export async function executeCodingSubmission(params: {
         cmd: params.language === 'javascript' ? process.execPath : pythonBin,
         args:
           params.language === 'javascript'
-            ? ['--max-old-space-size=64', scriptPath]
-            : ['-I', scriptPath],
+            ? ['--permission', '--max-old-space-size=64', scriptPath]
+            : ['-I', '-S', wrapperPath, scriptPath],
         cwd: workDir,
         stdinData: tc.input,
         timeoutMs,
@@ -97,7 +115,7 @@ function runSingleProcess(opts: {
   return new Promise((resolve) => {
     const child = spawn(opts.cmd, opts.args, {
       cwd: opts.cwd,
-      env: { PATH: process.env.PATH ?? '' },
+      env: {},
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
@@ -107,7 +125,7 @@ function runSingleProcess(opts: {
 
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill('SIGKILL');
+      child.kill();
     }, opts.timeoutMs);
 
     child.stdout.on('data', (chunk: Buffer) => {

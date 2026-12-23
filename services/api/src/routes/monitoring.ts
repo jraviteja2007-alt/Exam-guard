@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import mongoose from 'mongoose';
 import { Router, type Request, type Response } from 'express';
 import { requireAuth, requireRole, resolveScopedOrgId } from '../middleware/auth.js';
 import { fail, ok } from '../middleware/http.js';
@@ -51,6 +52,19 @@ export function createMonitoringRouter(io: SocketIOServer): Router {
       boundingBoxes?: Array<{ label: string; confidence: number; x: number; y: number; w: number; h: number }>;
       isSimulated?: boolean;
     };
+
+    const session = await ExamSessionModel.findOne({
+      _id: body.sessionId,
+      organizationId: orgId,
+    }).select('candidateId');
+    if (!session) {
+      fail(res, 404, 'SESSION_NOT_FOUND', 'Examination session not found in your organization.');
+      return;
+    }
+    if (req.auth!.role === 'CANDIDATE' && session.candidateId.toString() !== req.auth!.userId) {
+      fail(res, 403, 'FORBIDDEN', 'Cannot record events for another candidate session.');
+      return;
+    }
 
     const eventId = body.eventId || `evt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
     const evidenceRefs: string[] = [];
@@ -502,7 +516,7 @@ export function createMonitoringRouter(io: SocketIOServer): Router {
           severity: 'CRITICAL_TECHNICAL',
         }),
         MonitoringEventModel.aggregate([
-          { $match: { organizationId: { $exists: true } } },
+          { $match: { organizationId: new mongoose.Types.ObjectId(orgId) } },
           { $group: { _id: '$eventType', count: { $sum: 1 } } },
           { $sort: { count: -1 } },
           { $limit: 8 },
@@ -609,6 +623,182 @@ export function createMonitoringRouter(io: SocketIOServer): Router {
         .sort({ createdAt: -1 })
         .limit(150);
       ok(res, logs);
+    },
+  );
+
+  // Phase 7: Exam Integrity Analytics Dashboard & Detection Statistics
+  router.get(
+    '/analytics/integrity',
+    requireAuth,
+    requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER', 'INVIGILATOR'),
+    async (req: Request, res: Response) => {
+      const orgId = resolveScopedOrgId(req);
+      const [totalSessions, events] = await Promise.all([
+        ExamSessionModel.countDocuments({ organizationId: orgId }),
+        MonitoringEventModel.find({ organizationId: orgId })
+          .select('sessionId candidateId eventType reviewStatus severity priorityScore startTimestamp')
+          .sort({ startTimestamp: -1 })
+          .limit(1000),
+      ]);
+
+      const byEventType: Record<string, number> = {};
+      const byReviewStatus: Record<string, number> = {};
+      const flaggedSessions = new Set<string>();
+
+      for (const ev of events) {
+        byEventType[ev.eventType] = (byEventType[ev.eventType] ?? 0) + 1;
+        byReviewStatus[ev.reviewStatus] = (byReviewStatus[ev.reviewStatus] ?? 0) + 1;
+        if (ev.reviewStatus === 'CONFIRMED_VIOLATION' || ev.reviewStatus === 'PENDING_REVIEW') {
+          flaggedSessions.add(ev.sessionId.toString());
+        }
+      }
+
+      ok(res, {
+        totalSessions,
+        totalEvents: events.length,
+        flaggedSessionsCount: flaggedSessions.size,
+        cleanSessionsCount: Math.max(0, totalSessions - flaggedSessions.size),
+        byEventType,
+        byReviewStatus,
+      });
+    },
+  );
+
+  // Phase 7: Candidate Incident History
+  router.get(
+    '/analytics/candidates/:candidateId/history',
+    requireAuth,
+    requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'INVIGILATOR'),
+    async (req: Request, res: Response) => {
+      const orgId = resolveScopedOrgId(req);
+      const events = await MonitoringEventModel.find({
+        organizationId: orgId,
+        candidateId: req.params.candidateId,
+      })
+        .sort({ startTimestamp: -1 })
+        .limit(200);
+      ok(res, events);
+    },
+  );
+
+  // Phase 7: LMS Grade & Integrity Summary Sync (SDK Key or Org Admin)
+  router.post('/integrations/lms/grade-sync', async (req: Request, res: Response) => {
+    const integrationKey = req.headers['x-examguard-integration-key'];
+    const { sessionId } = req.body as { sessionId?: string };
+    if (!sessionId) {
+      fail(res, 400, 'VALIDATION_ERROR', 'sessionId is required.');
+      return;
+    }
+
+    const session = await ExamSessionModel.findById(sessionId)
+      .populate('examId', 'title subject')
+      .populate('candidateId', 'fullName email candidateCode');
+    if (!session) {
+      fail(res, 404, 'NOT_FOUND', 'Session not found.');
+      return;
+    }
+
+    const org = await OrganizationModel.findById(session.organizationId);
+    const keyHash =
+      typeof integrationKey === 'string' && integrationKey.length > 0
+        ? crypto.createHash('sha256').update(integrationKey).digest('hex')
+        : '';
+    if (!org || !keyHash || keyHash !== org.integrationApiKeyHash) {
+      fail(res, 401, 'UNAUTHORIZED', 'Invalid integration key for organization.');
+      return;
+    }
+
+    const [result, confirmedCount] = await Promise.all([
+      ExamResultModel.findOne({ sessionId: session._id }),
+      MonitoringEventModel.countDocuments({
+        sessionId: session._id,
+        reviewStatus: 'CONFIRMED_VIOLATION',
+      }),
+    ]);
+
+    await AuditLogModel.create({
+      organizationId: session.organizationId,
+      action: 'LMS_GRADE_SYNC',
+      targetType: 'ExamSession',
+      targetId: session._id.toString(),
+      details: { confirmedViolations: confirmedCount },
+    });
+
+    ok(res, {
+      syncedAt: new Date().toISOString(),
+      sessionId: session._id.toString(),
+      exam: session.examId,
+      candidate: session.candidateId,
+      score: result
+        ? { obtained: result.obtainedMarks, total: result.totalMarks, percentage: result.percentage, passed: result.passed }
+        : null,
+      integrity: { confirmedViolations: confirmedCount, status: confirmedCount === 0 ? 'VERIFIED' : 'REVIEW_FLAGGED' },
+    });
+  });
+
+  // Phase 7: Candidate & Staff Privacy Transparency Dashboard
+  router.get('/privacy/transparency', requireAuth, async (req: Request, res: Response) => {
+    const orgId = req.auth!.organizationId;
+    const [org, myEvents, myEvidenceCount] = await Promise.all([
+      OrganizationModel.findById(orgId).select('name retentionDays'),
+      MonitoringEventModel.find({ organizationId: orgId, candidateId: req.auth!.userId })
+        .select('eventType startTimestamp durationMs confidence reviewStatus warningIssued')
+        .sort({ startTimestamp: -1 })
+        .limit(50),
+      EvidenceItemModel.countDocuments({ organizationId: orgId }),
+    ]);
+
+    ok(res, {
+      organizationName: org?.name ?? 'ExamGuard AI',
+      retentionDays: org?.retentionDays ?? 30,
+      organizationEvidenceCount: myEvidenceCount,
+      dataCollected: [
+        'Session timestamps, answer autosaves, and calibration baseline (yaw/pitch/roll/gaze center)',
+        'AI proctoring signal metadata (confidence, duration, technical lighting/FPS quality)',
+        'Event-triggered encrypted snapshots only when enabled by examination policy (no continuous recording by default)',
+      ],
+      aiFairnessCommitments: [
+        'No inference of ethnicity, gender, age, or emotion.',
+        'AI signals never automatically disqualify a candidate; human invigilator review is required.',
+      ],
+      myRecordedSignals: myEvents,
+    });
+  });
+
+  // Phase 7: Evidence Retention Policy Enforcement
+  router.post(
+    '/privacy/retention/enforce',
+    requireAuth,
+    requireRole('SUPER_ADMIN', 'ORG_ADMIN'),
+    async (req: Request, res: Response) => {
+      const orgId = resolveScopedOrgId(req);
+      const org = await OrganizationModel.findById(orgId).select('retentionDays');
+      const retentionDays = org?.retentionDays ?? 30;
+      const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+
+      const expired = await EvidenceItemModel.find({
+        organizationId: orgId,
+        createdAt: { $lt: cutoff },
+      }).select('_id');
+
+      const result = await EvidenceItemModel.deleteMany({
+        organizationId: orgId,
+        createdAt: { $lt: cutoff },
+      });
+
+      await AuditLogModel.create({
+        organizationId: orgId,
+        actorId: req.auth!.userId,
+        action: 'RETENTION_POLICY_ENFORCED',
+        targetType: 'EvidenceItem',
+        details: { retentionDays, cutoff: cutoff.toISOString(), purgedCount: result.deletedCount ?? expired.length },
+      });
+
+      ok(res, {
+        retentionDays,
+        cutoff: cutoff.toISOString(),
+        purgedCount: result.deletedCount ?? 0,
+      });
     },
   );
 

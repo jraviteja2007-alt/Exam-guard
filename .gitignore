@@ -24,6 +24,7 @@ logs/
 *.log
 storage/evidence/
 storage/packages/
+storage/backups/
 *.sqlite
 *.db
 

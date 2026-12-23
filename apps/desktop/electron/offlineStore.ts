@@ -8,13 +8,12 @@ export class EncryptedSqliteStore {
   private readonly dbFilePath: string;
   private readonly key: Buffer;
 
-  constructor(userDataDir: string, secretHex?: string) {
+  constructor(userDataDir: string, keyBuffer: Buffer) {
     this.dbFilePath = path.join(userDataDir, 'examguard-offline.sqlite.enc');
-    const hex =
-      secretHex && /^[0-9a-fA-F]{64}$/.test(secretHex)
-        ? secretHex
-        : crypto.createHash('sha256').update(`examguard-desktop-${userDataDir}`).digest('hex');
-    this.key = Buffer.from(hex, 'hex');
+    if (keyBuffer.length !== 32) {
+      throw new Error('EncryptedSqliteStore requires a 32-byte AES-256 key');
+    }
+    this.key = keyBuffer;
   }
 
   public async init(): Promise<void> {
@@ -70,8 +69,25 @@ export class EncryptedSqliteStore {
     const cipher = crypto.createCipheriv('aes-256-gcm', this.key, iv);
     const enc = Buffer.concat([cipher.update(data), cipher.final()]);
     const tag = cipher.getAuthTag();
+    const tmpPath = `${this.dbFilePath}.tmp`;
     await fs.mkdir(path.dirname(this.dbFilePath), { recursive: true });
-    await fs.writeFile(this.dbFilePath, Buffer.concat([iv, tag, enc]));
+    await fs.writeFile(tmpPath, Buffer.concat([iv, tag, enc]));
+    await fs.rename(tmpPath, this.dbFilePath);
+  }
+
+  public getSavedAnswers(examId: string): Record<string, unknown> {
+    if (!this.db) return {};
+    const stmt = this.db.prepare(
+      `SELECT question_id, answer_json FROM offline_answers WHERE exam_id = ?`,
+    );
+    stmt.bind([examId]);
+    const out: Record<string, unknown> = {};
+    while (stmt.step()) {
+      const r = stmt.getAsObject();
+      out[String(r.question_id)] = JSON.parse(String(r.answer_json));
+    }
+    stmt.free();
+    return out;
   }
 
   public async savePackage(examId: string, payloadJson: string, signature: string): Promise<void> {
