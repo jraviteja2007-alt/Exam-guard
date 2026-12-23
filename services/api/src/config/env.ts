@@ -7,7 +7,7 @@ dotenv.config();
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  API_PORT: z.coerce.number().default(4000),
+  API_PORT: z.coerce.number().default(Number(process.env.PORT) || 4000),
   CORS_ORIGIN: z.string().default('http://localhost:5173,http://127.0.0.1:5173'),
   MONGODB_URI: z.string().default('mongodb://127.0.0.1:27017/examguard_ai'),
   JWT_ACCESS_SECRET: z.string().min(16).default('examguard-dev-access-secret-key-change-in-prod'),

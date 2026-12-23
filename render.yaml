@@ -1,0 +1,63 @@
+services:
+  - type: web
+    name: examguard-ai-engine
+    runtime: docker
+    dockerfilePath: ./infrastructure/Dockerfile.ai
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: AI_INTERNAL_API_KEY
+        generateValue: true
+      - key: AI_FRAME_TARGET_WIDTH
+        value: "640"
+      - key: AI_MAX_CONCURRENT_FRAMES
+        value: "8"
+
+  - type: web
+    name: examguard-api
+    runtime: node
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter ./packages/* build && pnpm --filter @examguard/api build
+    startCommand: node services/api/dist/server.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: AI_ENGINE_URL
+        sync: false
+      - key: AI_INTERNAL_API_KEY
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: EVIDENCE_SIGNING_SECRET
+        generateValue: true
+      - key: PACKAGE_SIGNING_SECRET
+        generateValue: true
+      - key: ENCRYPTION_KEY_HEX
+        sync: false
+      - key: STORAGE_DRIVER
+        value: local
+      - key: LOCAL_STORAGE_PATH
+        value: ./storage/evidence
+
+  - type: web
+    name: examguard-web
+    runtime: static
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter ./packages/* build && pnpm --filter @examguard/web build
+    staticPublishPath: apps/web/dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_URL
+        sync: false
+      - key: VITE_SOCKET_URL
+        sync: false
