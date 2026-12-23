@@ -1,8 +1,14 @@
+const isLocalDevHost =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') &&
+  window.location.port === '5173';
+
 export const API_BASE_URL =
-  import.meta.env.VITE_API_URL || 'http://localhost:4000/api/v1';
+  import.meta.env.VITE_API_URL || (isLocalDevHost ? 'http://localhost:4000/api/v1' : '/api/v1');
 
 export const SOCKET_URL =
-  import.meta.env.VITE_SOCKET_URL || 'http://localhost:4000';
+  import.meta.env.VITE_SOCKET_URL ||
+  (isLocalDevHost ? 'http://localhost:4000' : typeof window !== 'undefined' ? window.location.origin : '');
 
 export const AI_ENGINE_URL =
   import.meta.env.VITE_AI_ENGINE_URL || 'http://localhost:8000';

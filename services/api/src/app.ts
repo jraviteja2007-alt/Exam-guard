@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import cors from 'cors';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
@@ -232,6 +234,23 @@ export function createApp() {
   app.use('/api/v1', wrapRouterAsync(examRouter));
   app.use('/api/v1', wrapRouterAsync(sessionRouter));
   app.use('/api/v1', wrapRouterAsync(createMonitoringRouter(io)));
+
+  // Single-service production hosting: serve built React SPA if apps/web/dist exists
+  const candidateDistPaths = [
+    path.resolve(process.cwd(), 'apps/web/dist'),
+    path.resolve(import.meta.dirname, '../../../apps/web/dist'),
+  ];
+  const webDistDir = candidateDistPaths.find((p) => fs.existsSync(path.join(p, 'index.html')));
+  if (webDistDir) {
+    app.use(express.static(webDistDir));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/') || req.path.startsWith('/socket.io/')) {
+        next();
+        return;
+      }
+      res.sendFile(path.join(webDistDir, 'index.html'));
+    });
+  }
 
   app.use(errorHandler);
 
