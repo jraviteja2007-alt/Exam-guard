@@ -203,7 +203,7 @@ def analyze_audio(req: AudioAnalysisRequest):
 
 @app.websocket("/ws/stream")
 async def websocket_stream(ws: WebSocket):
-    key = ws.headers.get("x-examguard-internal-key", "") or ws.query_params.get("key", "")
+    key = ws.headers.get("x-examguard-internal-key", "")
     if not AI_INTERNAL_API_KEY or not key or not hmac.compare_digest(key, AI_INTERNAL_API_KEY):
         await ws.close(code=1008)
         return

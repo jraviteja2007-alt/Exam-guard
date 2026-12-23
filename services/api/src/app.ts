@@ -130,6 +130,10 @@ export function createApp() {
 
     socket.on('join:session', async (payload: { sessionId?: string }) => {
       if (!payload?.sessionId) return;
+      const allowedSessionRoles = ['CANDIDATE', 'INVIGILATOR', 'ORG_ADMIN', 'SUPER_ADMIN'];
+      if (!allowedSessionRoles.includes(auth.role)) {
+        return;
+      }
       const session = await ExamSessionModel.findById(payload.sessionId).select(
         'organizationId candidateId',
       );

@@ -9,6 +9,8 @@ import { EncryptedSqliteStore } from './offlineStore.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let mainWindow: BrowserWindow | null = null;
 let store: EncryptedSqliteStore;
+let emergencyExitFailures = 0;
+let emergencyExitLockUntil = 0;
 
 async function loadOrCreateVaultKey(userDataDir: string): Promise<Buffer> {
   if (process.env.ENCRYPTION_KEY_HEX && /^[0-9a-fA-F]{64}$/.test(process.env.ENCRYPTION_KEY_HEX)) {
@@ -130,6 +132,9 @@ ipcMain.handle('kiosk:set', (event, enabled: unknown) => {
 
 ipcMain.handle('kiosk:emergencyExit', (event, recoveryCode: unknown) => {
   assertTrustedIpcSender(event);
+  if (Date.now() < emergencyExitLockUntil) {
+    return { unlocked: false, rateLimited: true };
+  }
   const expectedHash = process.env.DESKTOP_EMERGENCY_CODE_HASH;
   if (typeof recoveryCode !== 'string' || !expectedHash || !mainWindow) {
     return { unlocked: false };
@@ -137,11 +142,17 @@ ipcMain.handle('kiosk:emergencyExit', (event, recoveryCode: unknown) => {
   const actualHash = crypto.createHash('sha256').update(recoveryCode).digest('hex');
   try {
     if (!crypto.timingSafeEqual(Buffer.from(actualHash, 'hex'), Buffer.from(expectedHash, 'hex'))) {
+      emergencyExitFailures += 1;
+      if (emergencyExitFailures >= 5) {
+        emergencyExitLockUntil = Date.now() + 60_000;
+        emergencyExitFailures = 0;
+      }
       return { unlocked: false };
     }
   } catch {
     return { unlocked: false };
   }
+  emergencyExitFailures = 0;
   mainWindow.setAlwaysOnTop(false);
   mainWindow.setFullScreen(false);
   return { unlocked: true };
