@@ -63,6 +63,8 @@ export const ExamOnboardingFlow: React.FC = () => {
     baseline?: Record<string, number>;
   } | null>(null);
   const [calibrating, setCalibrating] = useState(false);
+  const [cameras, setCameras] = useState<MediaDeviceInfo[]>([]);
+  const [selectedCameraId, setSelectedCameraId] = useState<string>('');
 
   const [candidateCodeInput, setCandidateCodeInput] = useState(user?.candidateCode ?? '');
   const [identityMethod, setIdentityMethod] = useState<'ID_CODE' | 'MANUAL' | 'ACCOMMODATED'>('ID_CODE');
@@ -88,6 +90,38 @@ export const ExamOnboardingFlow: React.FC = () => {
     };
   }, [examId, navigate]);
 
+  const startCameraPreview = async (deviceId?: string) => {
+    try {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: deviceId ? { deviceId: { exact: deviceId } } : true,
+        audio: true,
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+      }
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const videoInputs = devices.filter((d) => d.kind === 'videoinput');
+      setCameras(videoInputs);
+      if (!deviceId && videoInputs.length > 0) {
+        const activeTrackId = stream.getVideoTracks()[0]?.getSettings().deviceId;
+        if (activeTrackId) setSelectedCameraId(activeTrackId);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to open camera for calibration');
+    }
+  };
+
+  useEffect(() => {
+    if (step === 3) {
+      void startCameraPreview();
+    }
+  }, [step]);
+
   const runChecks = async () => {
     if (!initData) return;
     setCompatRunning(true);
@@ -100,19 +134,6 @@ export const ExamOnboardingFlow: React.FC = () => {
     });
     setCompatReport(report);
     setCompatRunning(false);
-  };
-
-  const startCameraPreview = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to open camera for calibration');
-    }
   };
 
   const performCalibration = async () => {
@@ -294,10 +315,7 @@ export const ExamOnboardingFlow: React.FC = () => {
             </Button>
             <Button
               disabled={!compatReport?.overallReady}
-              onClick={() => {
-                setStep(3);
-                void startCameraPreview();
-              }}
+              onClick={() => setStep(3)}
             >
               Continue to Calibration
             </Button>
@@ -322,6 +340,27 @@ export const ExamOnboardingFlow: React.FC = () => {
               <canvas ref={canvasRef} className="hidden" />
             </div>
             <div className="space-y-3">
+              {cameras.length > 1 && (
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
+                    Camera Device
+                  </label>
+                  <select
+                    value={selectedCameraId}
+                    onChange={(e) => {
+                      setSelectedCameraId(e.target.value);
+                      void startCameraPreview(e.target.value);
+                    }}
+                    className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    {cameras.map((cam, idx) => (
+                      <option key={cam.deviceId} value={cam.deviceId}>
+                        {cam.label || `Camera ${idx + 1}`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <Button onClick={performCalibration} loading={calibrating} className="w-full">
                 <Camera className="h-4 w-4" />
                 Capture Calibration Baseline

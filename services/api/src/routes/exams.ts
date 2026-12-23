@@ -14,6 +14,7 @@ export const examRouter = Router();
 // --- QUESTION BANK ---
 const questionSchema = z.object({
   subject: z.string().min(1),
+  sectionName: z.string().min(1).default('General'),
   category: z.string().min(1).default('General'),
   difficulty: z.enum(['EASY', 'MEDIUM', 'HARD']).default('MEDIUM'),
   type: z.enum([
@@ -52,6 +53,7 @@ examRouter.get(
       archived: req.query.archived === 'true',
     };
     if (typeof req.query.subject === 'string' && req.query.subject) filter.subject = req.query.subject;
+    if (typeof req.query.sectionName === 'string' && req.query.sectionName) filter.sectionName = req.query.sectionName;
     if (typeof req.query.type === 'string' && req.query.type) filter.type = req.query.type;
     if (typeof req.query.difficulty === 'string' && req.query.difficulty)
       filter.difficulty = req.query.difficulty;

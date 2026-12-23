@@ -38,11 +38,11 @@ export const PublicLayout: React.FC = () => {
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 text-white shadow-xs transition-colors group-hover:bg-blue-600 dark:bg-blue-600">
               <ShieldCheck className="h-5 w-5" aria-hidden="true" />
             </span>
-            <span className="leading-tight">
-              <span className="block text-sm font-bold tracking-tight text-slate-900 dark:text-white">
+            <span className="leading-tight min-w-0">
+              <span className="block truncate text-sm font-bold tracking-tight text-slate-900 dark:text-white">
                 {branding.appName}
               </span>
-              <span className="hidden sm:block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <span className="hidden sm:block max-w-[220px] truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
                 {branding.tagline}
               </span>
             </span>

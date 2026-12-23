@@ -38,7 +38,7 @@ export const StatusBadge: React.FC<{
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium',
+        'inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium',
         badgeStyles[tone],
         className,
       )}
@@ -83,7 +83,7 @@ export const Card: React.FC<
 > = ({ className, padded = true, children, ...props }) => (
   <div
     className={cn(
-      'rounded-2xl border border-slate-200/90 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04),0_6px_16px_rgba(15,23,42,0.02)] dark:border-slate-800 dark:bg-slate-900',
+      'min-w-0 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.04),0_6px_16px_rgba(15,23,42,0.02)] dark:border-slate-800 dark:bg-slate-900',
       padded && 'p-6',
       className,
     )}

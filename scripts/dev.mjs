@@ -1,21 +1,34 @@
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 
 const rootDir = process.cwd();
 const isWin = process.platform === 'win32';
-const pnpmCmd = isWin ? 'pnpm.cmd' : 'pnpm';
-const uvicornPath = isWin
-  ? path.join(rootDir, 'services', 'ai-engine', '.venv', 'Scripts', 'uvicorn.exe')
-  : path.join(rootDir, 'services', 'ai-engine', '.venv', 'bin', 'uvicorn');
+const pythonVenv = isWin
+  ? path.join(rootDir, 'services', 'ai-engine', '.venv', 'Scripts', 'python.exe')
+  : path.join(rootDir, 'services', 'ai-engine', '.venv', 'bin', 'python');
 
 const services = [
-  { name: 'API', cmd: pnpmCmd, args: ['--filter', '@examguard/api', 'dev'], cwd: rootDir },
-  { name: 'WEB', cmd: pnpmCmd, args: ['--filter', '@examguard/web', 'dev'], cwd: rootDir },
+  {
+    name: 'API',
+    cmd: isWin ? 'pnpm.cmd' : 'pnpm',
+    args: ['--filter', '@examguard/api', 'dev'],
+    cwd: rootDir,
+    useShell: isWin,
+  },
+  {
+    name: 'WEB',
+    cmd: isWin ? 'pnpm.cmd' : 'pnpm',
+    args: ['--filter', '@examguard/web', 'dev'],
+    cwd: rootDir,
+    useShell: isWin,
+  },
   {
     name: 'AI',
-    cmd: uvicornPath,
-    args: ['app.main:app', '--host', '127.0.0.1', '--port', '8000'],
+    cmd: fs.existsSync(pythonVenv) ? pythonVenv : 'python',
+    args: ['-m', 'uvicorn', 'app.main:app', '--reload', '--host', '127.0.0.1', '--port', '8000'],
     cwd: path.join(rootDir, 'services', 'ai-engine'),
+    useShell: false,
   },
 ];
 
@@ -23,7 +36,7 @@ const children = services.map((svc) => {
   const child = spawn(svc.cmd, svc.args, {
     cwd: svc.cwd,
     stdio: 'inherit',
-    shell: isWin && svc.cmd.endsWith('.cmd'),
+    shell: svc.useShell,
   });
   child.on('error', (err) => {
     console.error(`[${svc.name}] failed to start:`, err.message);
@@ -33,7 +46,11 @@ const children = services.map((svc) => {
 
 function shutdown() {
   for (const child of children) {
-    child.kill();
+    try {
+      child.kill();
+    } catch {
+      // ignore already-exited child
+    }
   }
   process.exit(0);
 }

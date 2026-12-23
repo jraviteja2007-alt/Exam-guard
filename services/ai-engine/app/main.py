@@ -94,8 +94,8 @@ def calibrate(req: FrameAnalysisRequest):
         not quality.is_technical_failure
         and quality.lighting_status != "POOR_LOW_LIGHT"
         and face_count == 1
-        and abs(head_pose["yaw"]) < 18
-        and abs(head_pose["pitch"]) < 18
+        and abs(head_pose["yaw"]) < 42
+        and abs(head_pose["pitch"]) < 42
     )
 
     failure_reasons = []
@@ -107,7 +107,7 @@ def calibrate(req: FrameAnalysisRequest):
         failure_reasons.append("No face detected; center your face in front of the camera.")
     elif face_count > 1:
         failure_reasons.append("Multiple faces detected; ensure only the candidate is in frame.")
-    elif abs(head_pose["yaw"]) >= 18 or abs(head_pose["pitch"]) >= 18:
+    elif abs(head_pose["yaw"]) >= 42 or abs(head_pose["pitch"]) >= 42:
         failure_reasons.append("Look directly at the screen to capture neutral calibration.")
 
     return {

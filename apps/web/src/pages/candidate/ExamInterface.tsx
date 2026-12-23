@@ -72,6 +72,7 @@ export const ExamInterface: React.FC = () => {
   const [codeOutput, setCodeOutput] = useState<string | null>(null);
   const [runningCode, setRunningCode] = useState(false);
   const [cameraOk, setCameraOk] = useState(true);
+  const cameraOkRef = useRef(true);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -147,7 +148,7 @@ export const ExamInterface: React.FC = () => {
         });
         localStorage.removeItem(`examguard_answers_${sessionId}`);
         streamRef.current?.getTracks().forEach((t) => t.stop());
-        navigate('/candidate', { replace: true });
+        navigate('/candidate?submitted=1&step=5', { replace: true });
       } catch (err) {
         setCalmWarning(err instanceof Error ? err.message : 'Submission encountered an error; retrying.');
         setSubmitting(false);
@@ -228,7 +229,7 @@ export const ExamInterface: React.FC = () => {
         onEvent: (eventType) => {
           const evt = processorRef.current?.recordTransition(
             eventType,
-            buildTechnicalQualityBaseline({ cameraAvailable: cameraOk }),
+            buildTechnicalQualityBaseline({ cameraAvailable: cameraOkRef.current }),
           );
           void persistEvent(evt);
         },
@@ -246,6 +247,7 @@ export const ExamInterface: React.FC = () => {
           return;
         }
         streamRef.current = stream;
+        cameraOkRef.current = true;
         setCameraOk(true);
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
@@ -253,6 +255,7 @@ export const ExamInterface: React.FC = () => {
         }
       })
       .catch(() => {
+        cameraOkRef.current = false;
         setCameraOk(false);
         const evt = processorRef.current?.recordTransition(
           'CAMERA_DISABLED',
@@ -313,7 +316,7 @@ export const ExamInterface: React.FC = () => {
       browserMonitor.stop();
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
-  }, [sessionId, exam, cameraOk, user]);
+  }, [sessionId, exam, user]);
 
   const currentQuestion = exam?.questionIds[currentIdx];
 

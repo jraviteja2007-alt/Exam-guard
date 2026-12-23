@@ -21,6 +21,16 @@ describe('ExamGuard API Core Services', () => {
     assert.equal(openapiRes.status, 200);
     assert.equal(openapiRes.body.openapi, '3.0.3');
   });
+
+  it('blocks NoSQL operator injection payloads via sanitizeNoSql middleware', async () => {
+    const { app } = createApp();
+    // $gt operator should be stripped before Zod validation, resulting in 400 validation error rather than DB query operator execution
+    const res = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: { $gt: '' }, password: 'password123' });
+    assert.equal(res.status, 400);
+    assert.equal(res.body.error.code, 'VALIDATION_ERROR');
+  });
   it('signs and verifies expiring evidence tokens', () => {
     const token = createSignedEvidenceToken('evd_123', 'org_abc', 60);
     const verified = verifySignedEvidenceToken(token, 'evd_123');

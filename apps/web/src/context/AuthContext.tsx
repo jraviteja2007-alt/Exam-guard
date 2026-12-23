@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import type { BrandingConfig, UserSummary } from '@examguard/types';
 import { DEFAULT_BRANDING } from '@examguard/config';
 import { apiFetch, clearStoredTokens, getStoredTokens, setStoredTokens } from '../lib/api';
@@ -15,7 +16,7 @@ interface AuthContextValue {
   organization: OrganizationInfo | null;
   branding: BrandingConfig;
   loading: boolean;
-  login: (email: string, password: string, mfaCode?: string) => Promise<{ mfaRequired?: boolean }>;
+  login: (email: string, password: string, mfaCode?: string) => Promise<{ mfaRequired?: boolean; user?: UserSummary }>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
@@ -31,6 +32,7 @@ const AuthContext = createContext<AuthContextValue>({
 });
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<UserSummary | null>(null);
   const [organization, setOrganization] = useState<OrganizationInfo | null>(null);
   const [branding, setBranding] = useState<BrandingConfig>(DEFAULT_BRANDING);
@@ -91,12 +93,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     if (res.accessToken && res.user) {
+      queryClient.clear();
       setStoredTokens(res.accessToken, res.refreshToken);
       setUser(res.user);
       if (res.organization) {
         setOrganization(res.organization);
         applyBranding(res.organization.branding);
       }
+      return { user: res.user };
     }
     return {};
   };
@@ -108,6 +112,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // ignore network failure on logout
     }
     clearStoredTokens();
+    queryClient.clear();
     setUser(null);
   };
 

@@ -32,6 +32,7 @@ import {
   EvidenceVaultPage,
   ExamsAdminPage,
   IncidentsPage,
+  NotificationsAdminPage,
   OrganizationsPage,
   QuestionBankPage,
   ReportsAdminPage,
@@ -67,9 +68,14 @@ export const App: React.FC = () => (
         <SocketProvider>
           <BrowserRouter>
             <Routes>
-              {/* Public Website */}
+              {/* Entry Sign-In Banner (Candidate Login + Admin/Staff Role Logins) */}
+              <Route path="/" element={<LoginPage />} />
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/login/:roleSlug" element={<LoginPage />} />
+
+              {/* Public Information & Lab Pages */}
               <Route element={<PublicLayout />}>
-                <Route path="/" element={<HomePage />} />
+                <Route path="/home" element={<HomePage />} />
                 <Route path="/about" element={<AboutPage />} />
                 <Route path="/features" element={<FeaturesPage />} />
                 <Route path="/how-it-works" element={<HowItWorksPage />} />
@@ -78,8 +84,6 @@ export const App: React.FC = () => (
                 <Route path="/help-centre" element={<HelpCentrePage />} />
                 <Route path="/contact" element={<ContactPage />} />
                 <Route path="/ai-lab" element={<MonitoringLabPage />} />
-                <Route path="/login" element={<LoginPage />} />
-                <Route path="/login/:roleSlug" element={<LoginPage />} />
                 <Route path="/register" element={<RegisterPage />} />
                 <Route path="/reset-password" element={<ResetPasswordPage />} />
               </Route>
@@ -140,7 +144,7 @@ export const App: React.FC = () => (
                 <Route path="evidence" element={<EvidenceVaultPage />} />
                 <Route path="results" element={<ResultsAdminPage />} />
                 <Route path="reports" element={<ReportsAdminPage />} />
-                <Route path="notifications" element={<AdminOverviewPage />} />
+                <Route path="notifications" element={<NotificationsAdminPage />} />
                 <Route path="devices" element={<DevicesAdminPage />} />
                 <Route path="ai-config" element={<AIConfigPage />} />
                 <Route path="audit-logs" element={<AuditLogsPage />} />

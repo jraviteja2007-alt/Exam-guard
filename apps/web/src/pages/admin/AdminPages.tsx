@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { Plus, Save, ShieldOff, Trash2 } from 'lucide-react';
+import { Copy, Edit3, Eye, Plus, Save, ShieldOff, Trash2, Upload, Users } from 'lucide-react';
 import {
   AlertBanner,
   Button,
@@ -89,101 +89,376 @@ export const AdminOverviewPage: React.FC = () => {
 };
 
 // --- QUESTION BANK ---
+interface QuestionRow {
+  _id: string;
+  title: string;
+  subject: string;
+  sectionName?: string;
+  category?: string;
+  type: string;
+  difficulty: string;
+  prompt: string;
+  marks: number;
+  negativeMarks: number;
+  options?: Array<{ id: string; text: string; isCorrect: boolean }>;
+  correctAnswer?: unknown;
+  tolerance?: number;
+  tags?: string[];
+  explanation?: string;
+  version: number;
+}
+
 export const QuestionBankPage: React.FC = () => {
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
+  const [activeSection, setActiveSection] = useState<string>('ALL');
+  const [typeFilter, setTypeFilter] = useState<string>('');
+  const [diffFilter, setDiffFilter] = useState<string>('');
+
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [previewQ, setPreviewQ] = useState<QuestionRow | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importJson, setImportJson] = useState('');
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [selectedQIds, setSelectedQIds] = useState<string[]>([]);
+  const [assignBankOpen, setAssignBankOpen] = useState(false);
+  const [assignExamTitle, setAssignExamTitle] = useState('');
+  const [assignDuration, setAssignDuration] = useState(45);
+  const [assignCandidateIds, setAssignCandidateIds] = useState<string[]>([]);
+
   const [title, setTitle] = useState('');
   const [subject, setSubject] = useState('Computer Science');
+  const [sectionName, setSectionName] = useState('Core Concepts');
+  const [difficulty, setDifficulty] = useState('MEDIUM');
   const [type, setType] = useState('MCQ');
   const [prompt, setPrompt] = useState('');
   const [marks, setMarks] = useState(4);
-  const [optA, setOptA] = useState('');
-  const [optB, setOptB] = useState('');
+  const [negativeMarks, setNegativeMarks] = useState(1);
+  const [explanation, setExplanation] = useState('');
+  const [tagsText, setTagsText] = useState('');
+  const [numericAnswer, setNumericAnswer] = useState('');
+  const [shortAnswer, setShortAnswer] = useState('');
+  const [options, setOptions] = useState<Array<{ id: string; text: string; isCorrect: boolean }>>([
+    { id: 'a', text: '', isCorrect: true },
+    { id: 'b', text: '', isCorrect: false },
+    { id: 'c', text: '', isCorrect: false },
+    { id: 'd', text: '', isCorrect: false },
+  ]);
 
   const qQuery = useQuery({
-    queryKey: ['questions', search],
+    queryKey: ['questions', search, typeFilter, diffFilter],
     queryFn: () =>
-      apiFetch<{ items: Array<{ _id: string; title: string; subject: string; type: string; difficulty: string; marks: number; version: number }> }>(
-        `/questions?q=${encodeURIComponent(search)}`,
+      apiFetch<{ items: QuestionRow[]; total: number }>(
+        `/questions?limit=100&q=${encodeURIComponent(search)}&type=${encodeURIComponent(typeFilter)}&difficulty=${encodeURIComponent(diffFilter)}`,
       ),
   });
 
-  const createQuestion = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await apiFetch('/questions', {
-      method: 'POST',
-      body: JSON.stringify({
-        title,
-        subject,
-        category: 'General',
-        difficulty: 'MEDIUM',
-        type,
-        prompt,
-        marks,
-        options:
-          type === 'MCQ' || type === 'TRUE_FALSE'
-            ? [
-                { id: 'a', text: optA || 'Option A', isCorrect: true },
-                { id: 'b', text: optB || 'Option B', isCorrect: false },
-              ]
-            : [],
-      }),
-    });
-    setModalOpen(false);
+  const qbPoliciesQ = useQuery({
+    queryKey: ['qb-policies'],
+    queryFn: () => apiFetch<Array<{ _id: string; name: string }>>('/policies'),
+  });
+
+  const qbCandidatesQ = useQuery({
+    queryKey: ['qb-candidates'],
+    queryFn: () =>
+      apiFetch<Array<{ _id: string; fullName: string; email: string; candidateCode?: string }>>(
+        '/users?role=CANDIDATE',
+      ),
+  });
+
+  const allItems = qQuery.data?.items ?? [];
+  const sectionNames = Array.from(
+    new Set([
+      'Core Concepts',
+      'Algorithms',
+      'Programming',
+      'Security',
+      ...allItems.map((i) => i.sectionName || i.category || 'General'),
+    ]),
+  );
+
+  const visibleItems =
+    activeSection === 'ALL'
+      ? allItems
+      : allItems.filter((i) => (i.sectionName || i.category || 'General') === activeSection);
+
+  const totalBankMarks = allItems.reduce((sum, q) => sum + (q.marks || 0), 0);
+  const sectionMarks = visibleItems.reduce((sum, q) => sum + (q.marks || 0), 0);
+  const sectionWeightPct = totalBankMarks > 0 ? Math.round((sectionMarks / totalBankMarks) * 100) : 0;
+
+  const openCreateModal = () => {
+    setEditingId(null);
     setTitle('');
+    setSubject('Computer Science');
+    setSectionName(activeSection === 'ALL' ? 'Core Concepts' : activeSection);
+    setDifficulty('MEDIUM');
+    setType('MCQ');
     setPrompt('');
+    setMarks(4);
+    setNegativeMarks(0);
+    setExplanation('');
+    setTagsText('');
+    setNumericAnswer('');
+    setShortAnswer('');
+    setOptions([
+      { id: 'a', text: '', isCorrect: true },
+      { id: 'b', text: '', isCorrect: false },
+      { id: 'c', text: '', isCorrect: false },
+      { id: 'd', text: '', isCorrect: false },
+    ]);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (row: QuestionRow) => {
+    setEditingId(row._id);
+    setTitle(row.title);
+    setSubject(row.subject);
+    setSectionName(row.sectionName || row.category || 'General');
+    setDifficulty(row.difficulty);
+    setType(row.type);
+    setPrompt(row.prompt);
+    setMarks(row.marks);
+    setNegativeMarks(row.negativeMarks ?? 0);
+    setExplanation(row.explanation ?? '');
+    setTagsText((row.tags ?? []).join(', '));
+    setNumericAnswer(typeof row.correctAnswer === 'number' ? String(row.correctAnswer) : '');
+    setShortAnswer(typeof row.correctAnswer === 'string' ? row.correctAnswer : '');
+    setOptions(
+      row.options && row.options.length > 0
+        ? row.options
+        : [
+            { id: 'a', text: '', isCorrect: true },
+            { id: 'b', text: '', isCorrect: false },
+          ],
+    );
+    setModalOpen(true);
+  };
+
+  const saveQuestion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const payload = {
+      title,
+      subject,
+      sectionName: sectionName.trim() || 'General',
+      category: sectionName.trim() || 'General',
+      difficulty,
+      type,
+      prompt,
+      marks,
+      negativeMarks,
+      explanation: explanation || undefined,
+      tags: tagsText
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean),
+      options:
+        type === 'MCQ' || type === 'MSQ' || type === 'TRUE_FALSE' || type === 'IMAGE_BASED'
+          ? options.filter((o) => o.text.trim())
+          : [],
+      correctAnswer:
+        type === 'NUMERICAL'
+          ? Number(numericAnswer)
+          : type === 'SHORT_ANSWER'
+            ? shortAnswer
+            : undefined,
+    };
+
+    if (editingId) {
+      await apiFetch(`/questions/${editingId}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      setFeedback('Question updated (version incremented).');
+    } else {
+      await apiFetch('/questions', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      setFeedback('Question added to section.');
+    }
+    setModalOpen(false);
+    void qc.invalidateQueries({ queryKey: ['questions'] });
+  };
+
+  const duplicateQ = async (id: string) => {
+    await apiFetch(`/questions/${id}/duplicate`, { method: 'POST' });
+    setFeedback('Question duplicated.');
     void qc.invalidateQueries({ queryKey: ['questions'] });
   };
 
   const archiveQ = async (id: string) => {
     await apiFetch(`/questions/${id}`, { method: 'DELETE' });
+    setFeedback('Question archived.');
     void qc.invalidateQueries({ queryKey: ['questions'] });
+  };
+
+  const runBulkImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const parsed = JSON.parse(importJson);
+      const res = await apiFetch<{ importedCount: number }>('/questions/bulk-import', {
+        method: 'POST',
+        body: JSON.stringify({ questions: Array.isArray(parsed) ? parsed : parsed.questions }),
+      });
+      setImportOpen(false);
+      setImportJson('');
+      setFeedback(`Imported ${res.importedCount} questions cleanly.`);
+      void qc.invalidateQueries({ queryKey: ['questions'] });
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Invalid JSON import payload');
+    }
+  };
+
+  const openAssignBankModal = () => {
+    const defaultTitle =
+      activeSection === 'ALL' ? 'Question Bank Assessment' : `${activeSection} Assessment`;
+    setAssignExamTitle(defaultTitle);
+    setAssignCandidateIds((qbCandidatesQ.data ?? []).map((c) => c._id));
+    setAssignBankOpen(true);
+  };
+
+  const assignQuestionBankToStudents = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const policyId = qbPoliciesQ.data?.[0]?._id;
+    if (!policyId) {
+      setFeedback('Create a monitoring policy under AI Configuration first.');
+      return;
+    }
+    const targetQuestions =
+      selectedQIds.length > 0
+        ? allItems.filter((q) => selectedQIds.includes(q._id))
+        : visibleItems;
+
+    if (targetQuestions.length === 0) {
+      setFeedback('Add or select at least one question before assigning to candidates.');
+      return;
+    }
+    if (assignCandidateIds.length === 0) {
+      setFeedback('Select at least one candidate to assign.');
+      return;
+    }
+
+    const totalMarks = targetQuestions.reduce((sum, q) => sum + (q.marks || 0), 0);
+    const created = await apiFetch<{ _id: string }>('/exams', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: assignExamTitle.trim(),
+        subject: targetQuestions[0]?.subject || 'General',
+        mode: 'HYBRID',
+        durationMinutes: assignDuration,
+        startWindow: new Date().toISOString(),
+        endWindow: new Date(Date.now() + 7 * 86400 * 1000).toISOString(),
+        totalMarks,
+        passingMarks: Math.floor(totalMarks * 0.4),
+        monitoringPolicyId: policyId,
+        questionIds: targetQuestions.map((q) => q._id),
+        assignedCandidateIds: assignCandidateIds,
+      }),
+    });
+
+    await apiFetch(`/exams/${created._id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'ACTIVE' }),
+    });
+
+    setAssignBankOpen(false);
+    setSelectedQIds([]);
+    setFeedback(
+      `Published "${assignExamTitle}" (${targetQuestions.length} questions, ${totalMarks} marks) to ${assignCandidateIds.length} candidate(s).`,
+    );
+    void qc.invalidateQueries({ queryKey: ['admin-exams'] });
   };
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold">Question Bank</h1>
-        <Button onClick={() => setModalOpen(true)}>
-          <Plus className="h-4 w-4" /> Create Question
-        </Button>
+        <div>
+          <h1 className="text-2xl font-bold">Question Bank & Sections</h1>
+          <p className="text-sm text-slate-500">
+            Organize questions by section, configure per-question marks & negative weightage, and assign directly to candidates.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={openAssignBankModal}>
+            <Users className="h-4 w-4" /> Assign to Candidates ({selectedQIds.length > 0 ? selectedQIds.length : visibleItems.length} Qs)
+          </Button>
+          <Button variant="outline" onClick={() => setImportOpen(true)}>
+            <Upload className="h-4 w-4" /> Bulk Import
+          </Button>
+          <Button onClick={openCreateModal}>
+            <Plus className="h-4 w-4" /> Create Question
+          </Button>
+        </div>
       </div>
 
-      <SearchInput value={search} onChange={setSearch} placeholder="Search questions by title, prompt, or tag..." className="max-w-md" />
+      {feedback && <AlertBanner tone="info" title="Question Bank" message={feedback} />}
 
-      <DataTable
-        columns={[
-          { key: 'title', header: 'Title', render: (r) => <span className="font-medium">{r.title}</span> },
-          { key: 'subject', header: 'Subject', render: (r) => r.subject },
-          { key: 'type', header: 'Type', render: (r) => <StatusBadge tone="info" label={r.type} /> },
-          { key: 'difficulty', header: 'Difficulty', render: (r) => r.difficulty },
-          { key: 'marks', header: 'Marks', render: (r) => r.marks },
-          {
-            key: 'actions',
-            header: 'Actions',
-            render: (r) => (
-              <Button size="sm" variant="ghost" onClick={() => void archiveQ(r._id)}>
-                <Trash2 className="h-4 w-4 text-red-600" />
-              </Button>
-            ),
-          },
-        ]}
-        rows={qQuery.data?.items ?? []}
-        keyExtractor={(r) => r._id}
-      />
+      {/* Section Tabs */}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => setActiveSection('ALL')}
+          className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+            activeSection === 'ALL'
+              ? 'bg-slate-900 text-white dark:bg-blue-600'
+              : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+          }`}
+        >
+          All Sections ({allItems.length})
+        </button>
+        {sectionNames.map((sec) => {
+          const count = allItems.filter((i) => (i.sectionName || i.category || 'General') === sec).length;
+          return (
+            <button
+              key={sec}
+              type="button"
+              onClick={() => setActiveSection(sec)}
+              className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                activeSection === sec
+                  ? 'bg-slate-900 text-white dark:bg-blue-600'
+                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+              }`}
+            >
+              {sec} ({count})
+            </button>
+          );
+        })}
+      </div>
 
-      <Dialog open={modalOpen} onClose={() => setModalOpen(false)} title="Create Question">
-        <form onSubmit={createQuestion} className="space-y-3">
-          <Input label="Title" required value={title} onChange={(e) => setTitle(e.target.value)} />
-          <Input label="Subject" required value={subject} onChange={(e) => setSubject(e.target.value)} />
+      {/* Section Marks & Weightage Summary */}
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Card className="p-4">
+          <p className="text-xs text-slate-500">Questions in View</p>
+          <p className="mt-1 text-2xl font-bold">{visibleItems.length}</p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-xs text-slate-500">Section Total Marks</p>
+          <p className="mt-1 text-2xl font-bold">{sectionMarks} Marks</p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-xs text-slate-500">Weightage Share of Bank</p>
+          <p className="mt-1 text-2xl font-bold text-blue-600">{sectionWeightPct}%</p>
+        </Card>
+      </div>
+
+      {/* Search & Filters */}
+      <div className="grid gap-3 md:grid-cols-12 items-center">
+        <div className="md:col-span-6">
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="Search questions by title, prompt, or tag..."
+          />
+        </div>
+        <div className="md:col-span-3">
           <Select
-            label="Question Type"
-            value={type}
-            onChange={(e) => setType(e.target.value)}
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
             options={[
-              { value: 'MCQ', label: 'Multiple Choice (MCQ)' },
-              { value: 'MSQ', label: 'Multiple Select (MSQ)' },
+              { value: '', label: 'All Types' },
+              { value: 'MCQ', label: 'MCQ' },
+              { value: 'MSQ', label: 'MSQ' },
               { value: 'TRUE_FALSE', label: 'True / False' },
               { value: 'NUMERICAL', label: 'Numerical' },
               { value: 'SHORT_ANSWER', label: 'Short Answer' },
@@ -191,22 +466,397 @@ export const QuestionBankPage: React.FC = () => {
               { value: 'CODING', label: 'Coding' },
             ]}
           />
-          <textarea
-            required
-            rows={3}
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            placeholder="Question prompt..."
-            className="w-full rounded-lg border border-slate-200 p-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+        </div>
+        <div className="md:col-span-3">
+          <Select
+            value={diffFilter}
+            onChange={(e) => setDiffFilter(e.target.value)}
+            options={[
+              { value: '', label: 'All Difficulties' },
+              { value: 'EASY', label: 'Easy' },
+              { value: 'MEDIUM', label: 'Medium' },
+              { value: 'HARD', label: 'Hard' },
+            ]}
           />
-          {(type === 'MCQ' || type === 'TRUE_FALSE') && (
-            <div className="grid grid-cols-2 gap-2">
-              <Input label="Correct Option" value={optA} onChange={(e) => setOptA(e.target.value)} />
-              <Input label="Distractor Option" value={optB} onChange={(e) => setOptB(e.target.value)} />
+        </div>
+      </div>
+
+      <DataTable
+        columns={[
+          {
+            key: 'select',
+            header: 'Pick',
+            render: (r) => {
+              const checked = selectedQIds.includes(r._id);
+              return (
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${r.title}`}
+                  checked={checked}
+                  onChange={() =>
+                    setSelectedQIds((prev) =>
+                      checked ? prev.filter((id) => id !== r._id) : [...prev, r._id],
+                    )
+                  }
+                />
+              );
+            },
+          },
+          {
+            key: 'title',
+            header: 'Question',
+            render: (r) => (
+              <div>
+                <p className="font-semibold text-slate-900 dark:text-slate-100">{r.title}</p>
+                <p className="text-xs text-slate-500">
+                  Section: {r.sectionName || r.category || 'General'} • {r.subject} • v{r.version}
+                </p>
+              </div>
+            ),
+          },
+          { key: 'type', header: 'Type', render: (r) => <StatusBadge tone="info" label={r.type} /> },
+          { key: 'difficulty', header: 'Difficulty', render: (r) => r.difficulty },
+          {
+            key: 'weightage',
+            header: 'Marks / Weightage',
+            render: (r) => {
+              const pct = totalBankMarks > 0 ? Math.round((r.marks / totalBankMarks) * 100) : 0;
+              return (
+                <div className="text-xs">
+                  <span className="font-semibold text-green-700 dark:text-green-400">+{r.marks}</span>
+                  {r.negativeMarks > 0 && (
+                    <span className="ml-1.5 text-red-600">(-{r.negativeMarks})</span>
+                  )}
+                  <span className="block text-slate-500">{pct}% weight</span>
+                </div>
+              );
+            },
+          },
+          {
+            key: 'actions',
+            header: 'Actions',
+            render: (r) => (
+              <div className="flex items-center gap-1">
+                <Button size="sm" variant="ghost" title="Preview" onClick={() => setPreviewQ(r)}>
+                  <Eye className="h-4 w-4" />
+                </Button>
+                <Button size="sm" variant="ghost" title="Edit" onClick={() => openEditModal(r)}>
+                  <Edit3 className="h-4 w-4" />
+                </Button>
+                <Button size="sm" variant="ghost" title="Duplicate" onClick={() => void duplicateQ(r._id)}>
+                  <Copy className="h-4 w-4" />
+                </Button>
+                <Button size="sm" variant="ghost" title="Archive" onClick={() => void archiveQ(r._id)}>
+                  <Trash2 className="h-4 w-4 text-red-600" />
+                </Button>
+              </div>
+            ),
+          },
+        ]}
+        rows={visibleItems}
+        keyExtractor={(r) => r._id}
+      />
+
+      {/* Create / Edit Question Modal */}
+      <Dialog
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editingId ? 'Edit Question & Weightage' : 'Create Question'}
+        maxWidthClass="max-w-2xl"
+      >
+        <form onSubmit={saveQuestion} className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Input label="Question Title" required value={title} onChange={(e) => setTitle(e.target.value)} />
+            <Input
+              label="Section Name"
+              required
+              value={sectionName}
+              onChange={(e) => setSectionName(e.target.value)}
+              placeholder="e.g. Algorithms, Aptitude, Core CS"
+            />
+            <Input label="Subject" required value={subject} onChange={(e) => setSubject(e.target.value)} />
+            <Select
+              label="Difficulty"
+              value={difficulty}
+              onChange={(e) => setDifficulty(e.target.value)}
+              options={[
+                { value: 'EASY', label: 'Easy' },
+                { value: 'MEDIUM', label: 'Medium' },
+                { value: 'HARD', label: 'Hard' },
+              ]}
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Select
+              label="Question Type"
+              value={type}
+              onChange={(e) => setType(e.target.value)}
+              options={[
+                { value: 'MCQ', label: 'Multiple Choice (MCQ)' },
+                { value: 'MSQ', label: 'Multiple Select (MSQ)' },
+                { value: 'TRUE_FALSE', label: 'True / False' },
+                { value: 'NUMERICAL', label: 'Numerical' },
+                { value: 'SHORT_ANSWER', label: 'Short Answer' },
+                { value: 'DESCRIPTIVE', label: 'Descriptive' },
+                { value: 'CODING', label: 'Coding' },
+              ]}
+            />
+            <Input
+              label="Marks (Weightage)"
+              type="number"
+              min={0}
+              step="0.5"
+              value={marks}
+              onChange={(e) => setMarks(Number(e.target.value))}
+            />
+            <Input
+              label="Negative Marks"
+              type="number"
+              min={0}
+              step="0.25"
+              value={negativeMarks}
+              onChange={(e) => setNegativeMarks(Number(e.target.value))}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-sm font-medium">Question Prompt</label>
+            <textarea
+              required
+              rows={3}
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder="Enter full question prompt..."
+              className="w-full rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+          </div>
+
+          {(type === 'MCQ' || type === 'MSQ' || type === 'TRUE_FALSE' || type === 'IMAGE_BASED') && (
+            <div className="space-y-2 rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Answer Options (check correct option{type === 'MSQ' ? 's' : ''})
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    setOptions((prev) => [
+                      ...prev,
+                      { id: String.fromCharCode(97 + prev.length), text: '', isCorrect: false },
+                    ])
+                  }
+                >
+                  + Add Option
+                </Button>
+              </div>
+              {options.map((opt, idx) => (
+                <div key={opt.id} className="flex items-center gap-2">
+                  <input
+                    type={type === 'MSQ' ? 'checkbox' : 'radio'}
+                    name="correct-opt"
+                    checked={opt.isCorrect}
+                    onChange={() => {
+                      setOptions((prev) =>
+                        prev.map((o, i) =>
+                          type === 'MSQ'
+                            ? i === idx
+                              ? { ...o, isCorrect: !o.isCorrect }
+                              : o
+                            : { ...o, isCorrect: i === idx },
+                        ),
+                      );
+                    }}
+                  />
+                  <input
+                    value={opt.text}
+                    onChange={(e) =>
+                      setOptions((prev) =>
+                        prev.map((o, i) => (i === idx ? { ...o, text: e.target.value } : o)),
+                      )
+                    }
+                    placeholder={`Option ${opt.id.toUpperCase()}`}
+                    className="h-9 flex-1 rounded-lg border border-slate-200 px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  />
+                </div>
+              ))}
             </div>
           )}
-          <Input label="Marks" type="number" value={marks} onChange={(e) => setMarks(Number(e.target.value))} />
-          <Button type="submit" className="w-full">Save Question</Button>
+
+          {type === 'NUMERICAL' && (
+            <Input
+              label="Correct Numerical Value"
+              type="number"
+              step="any"
+              value={numericAnswer}
+              onChange={(e) => setNumericAnswer(e.target.value)}
+            />
+          )}
+
+          {type === 'SHORT_ANSWER' && (
+            <Input
+              label="Expected Reference Answer"
+              value={shortAnswer}
+              onChange={(e) => setShortAnswer(e.target.value)}
+            />
+          )}
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Input
+              label="Tags (comma separated)"
+              value={tagsText}
+              onChange={(e) => setTagsText(e.target.value)}
+              placeholder="algorithms, sorting"
+            />
+            <Input
+              label="Explanation (optional)"
+              value={explanation}
+              onChange={(e) => setExplanation(e.target.value)}
+            />
+          </div>
+
+          <Button type="submit" className="w-full">
+            {editingId ? 'Update Question' : 'Save Question'}
+          </Button>
+        </form>
+      </Dialog>
+
+      {/* Candidate Preview Modal */}
+      <Dialog
+        open={Boolean(previewQ)}
+        onClose={() => setPreviewQ(null)}
+        title={previewQ ? `Preview: ${previewQ.title}` : 'Preview'}
+      >
+        {previewQ && (
+          <div className="space-y-3 text-sm">
+            <div className="flex flex-wrap gap-2">
+              <StatusBadge tone="info" label={previewQ.sectionName || previewQ.category || 'General'} />
+              <StatusBadge tone="success" label={`+${previewQ.marks} Marks`} />
+              {previewQ.negativeMarks > 0 && (
+                <StatusBadge tone="warning" label={`-${previewQ.negativeMarks} Negative`} />
+              )}
+            </div>
+            <p className="whitespace-pre-wrap text-slate-700 dark:text-slate-300">{previewQ.prompt}</p>
+            {previewQ.options && previewQ.options.length > 0 && (
+              <ul className="space-y-1.5">
+                {previewQ.options.map((o) => (
+                  <li
+                    key={o.id}
+                    className={`rounded-lg border px-3 py-2 text-xs ${
+                      o.isCorrect
+                        ? 'border-green-500 bg-green-50 text-green-800 dark:bg-green-950/40 dark:text-green-300'
+                        : 'border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    {o.id.toUpperCase()}. {o.text} {o.isCorrect ? '✓' : ''}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {previewQ.explanation && (
+              <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                <strong>Explanation:</strong> {previewQ.explanation}
+              </p>
+            )}
+          </div>
+        )}
+      </Dialog>
+
+      {/* Bulk JSON Import Modal */}
+      <Dialog open={importOpen} onClose={() => setImportOpen(false)} title="Bulk Import Questions (JSON)">
+        <form onSubmit={runBulkImport} className="space-y-3">
+          <p className="text-xs text-slate-500">
+            Paste a JSON array of question objects (`title`, `subject`, `sectionName`, `type`, `prompt`, `marks`, `options`).
+          </p>
+          <textarea
+            rows={8}
+            required
+            value={importJson}
+            onChange={(e) => setImportJson(e.target.value)}
+            placeholder='[{"title":"Sample","subject":"CS","sectionName":"Core Concepts","type":"MCQ","prompt":"2+2?","marks":2,"options":[{"id":"a","text":"4","isCorrect":true},{"id":"b","text":"5","isCorrect":false}]}]'
+            className="w-full rounded-xl border border-slate-200 p-3 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
+          />
+          <Button type="submit" className="w-full">Validate & Import Questions</Button>
+        </form>
+      </Dialog>
+
+      {/* Assign Question Bank Directly to Candidates */}
+      <Dialog
+        open={assignBankOpen}
+        onClose={() => setAssignBankOpen(false)}
+        title="Assign Question Bank to Candidates"
+      >
+        <form onSubmit={assignQuestionBankToStudents} className="space-y-4">
+          <p className="text-xs text-slate-500">
+            Publishes {selectedQIds.length > 0 ? `${selectedQIds.length} selected` : `${visibleItems.length} section`} question(s) as an active examination assigned to the chosen candidates.
+          </p>
+          <Input
+            label="Assessment Title"
+            required
+            value={assignExamTitle}
+            onChange={(e) => setAssignExamTitle(e.target.value)}
+          />
+          <Input
+            label="Duration (Minutes)"
+            type="number"
+            min={5}
+            required
+            value={assignDuration}
+            onChange={(e) => setAssignDuration(Number(e.target.value))}
+          />
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold">Select Candidates ({assignCandidateIds.length})</span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAssignCandidateIds((qbCandidatesQ.data ?? []).map((c) => c._id))}
+                  className="text-blue-600 font-medium hover:underline cursor-pointer"
+                >
+                  Select All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAssignCandidateIds([])}
+                  className="text-slate-500 font-medium hover:underline cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+            <div className="max-h-52 space-y-1.5 overflow-y-auto pr-1">
+              {(qbCandidatesQ.data ?? []).map((c) => {
+                const checked = assignCandidateIds.includes(c._id);
+                return (
+                  <label
+                    key={c._id}
+                    className="flex items-center gap-2.5 rounded-xl border border-slate-200 p-2.5 text-xs cursor-pointer dark:border-slate-800"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setAssignCandidateIds((prev) =>
+                          checked ? prev.filter((id) => id !== c._id) : [...prev, c._id],
+                        )
+                      }
+                    />
+                    <div>
+                      <span className="font-medium block">{c.fullName}</span>
+                      <span className="text-slate-500">{c.email}</span>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <Button type="submit" className="w-full">
+            Publish & Assign to Candidates
+          </Button>
         </form>
       </Dialog>
     </div>
@@ -214,17 +864,30 @@ export const QuestionBankPage: React.FC = () => {
 };
 
 // --- EXAMINATIONS ---
+interface AdminExamRow {
+  _id: string;
+  title: string;
+  subject: string;
+  mode: string;
+  status: string;
+  durationMinutes: number;
+  totalMarks: number;
+  assignedCandidateIds?: string[];
+}
+
 export const ExamsAdminPage: React.FC = () => {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [subject, setSubject] = useState('Computer Science');
   const [durationMinutes, setDurationMinutes] = useState(60);
+  const [assignExam, setAssignExam] = useState<AdminExamRow | null>(null);
+  const [selectedCandidates, setSelectedCandidates] = useState<string[]>([]);
+  const [examMsg, setExamMsg] = useState<string | null>(null);
 
   const examsQ = useQuery({
     queryKey: ['admin-exams'],
-    queryFn: () =>
-      apiFetch<Array<{ _id: string; title: string; subject: string; mode: string; status: string; durationMinutes: number; totalMarks: number }>>('/exams'),
+    queryFn: () => apiFetch<AdminExamRow[]>('/exams'),
   });
   const policiesQ = useQuery({
     queryKey: ['policies'],
@@ -236,13 +899,19 @@ export const ExamsAdminPage: React.FC = () => {
   });
   const candidatesQ = useQuery({
     queryKey: ['candidates-all'],
-    queryFn: () => apiFetch<Array<{ _id: string }>>('/users?role=CANDIDATE'),
+    queryFn: () =>
+      apiFetch<Array<{ _id: string; fullName: string; email: string; candidateCode?: string }>>(
+        '/users?role=CANDIDATE',
+      ),
   });
 
   const createExam = async (e: React.FormEvent) => {
     e.preventDefault();
     const policyId = policiesQ.data?.[0]?._id;
-    if (!policyId) return;
+    if (!policyId) {
+      setExamMsg('Create a monitoring policy under AI Configuration before scheduling an exam.');
+      return;
+    }
     const qIds = (questionsQ.data?.items ?? []).map((q) => q._id);
     const totalMarks = (questionsQ.data?.items ?? []).reduce((acc, q) => acc + q.marks, 0) || 10;
 
@@ -264,6 +933,7 @@ export const ExamsAdminPage: React.FC = () => {
     });
     setOpen(false);
     setTitle('');
+    setExamMsg('Examination created and assigned.');
     void qc.invalidateQueries({ queryKey: ['admin-exams'] });
   };
 
@@ -272,6 +942,22 @@ export const ExamsAdminPage: React.FC = () => {
       method: 'PATCH',
       body: JSON.stringify({ status }),
     });
+    void qc.invalidateQueries({ queryKey: ['admin-exams'] });
+  };
+
+  const openAssignModal = (exam: AdminExamRow) => {
+    setAssignExam(exam);
+    setSelectedCandidates(exam.assignedCandidateIds ?? []);
+  };
+
+  const saveAssignments = async () => {
+    if (!assignExam) return;
+    await apiFetch(`/exams/${assignExam._id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ assignedCandidateIds: selectedCandidates }),
+    });
+    setExamMsg(`Updated candidate assignments (${selectedCandidates.length} candidates) for "${assignExam.title}".`);
+    setAssignExam(null);
     void qc.invalidateQueries({ queryKey: ['admin-exams'] });
   };
 
@@ -284,12 +970,19 @@ export const ExamsAdminPage: React.FC = () => {
         </Button>
       </div>
 
+      {examMsg && <AlertBanner tone="info" title="Examination Update" message={examMsg} />}
+
       <DataTable
         columns={[
           { key: 'title', header: 'Examination', render: (r) => <span className="font-medium">{r.title}</span> },
           { key: 'subject', header: 'Subject', render: (r) => r.subject },
           { key: 'mode', header: 'Mode', render: (r) => r.mode },
           { key: 'duration', header: 'Duration', render: (r) => `${r.durationMinutes} min` },
+          {
+            key: 'cands',
+            header: 'Candidates',
+            render: (r) => <span>{r.assignedCandidateIds?.length ?? 0} assigned</span>,
+          },
           {
             key: 'status',
             header: 'Status',
@@ -301,7 +994,10 @@ export const ExamsAdminPage: React.FC = () => {
             key: 'actions',
             header: 'Actions',
             render: (r) => (
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="outline" onClick={() => openAssignModal(r)}>
+                  <Users className="h-3.5 w-3.5" /> Assign Candidates
+                </Button>
                 {r.status !== 'ACTIVE' && (
                   <Button size="sm" variant="outline" onClick={() => void togglePublish(r._id, 'ACTIVE')}>
                     Activate
@@ -333,6 +1029,74 @@ export const ExamsAdminPage: React.FC = () => {
           />
           <Button type="submit" className="w-full">Create & Assign Bank Questions</Button>
         </form>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(assignExam)}
+        onClose={() => setAssignExam(null)}
+        title={assignExam ? `Assign Candidates — ${assignExam.title}` : 'Assign Candidates'}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setAssignExam(null)}>
+              Cancel
+            </Button>
+            <Button onClick={() => void saveAssignments()}>
+              Save ({selectedCandidates.length} Selected)
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-slate-500">Select candidates permitted to attend this exam:</span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedCandidates((candidatesQ.data ?? []).map((c) => c._id))}
+                className="text-blue-600 font-medium hover:underline cursor-pointer"
+              >
+                Select All
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedCandidates([])}
+                className="text-slate-500 font-medium hover:underline cursor-pointer"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+
+          <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+            {(candidatesQ.data ?? []).map((c) => {
+              const checked = selectedCandidates.includes(c._id);
+              return (
+                <label
+                  key={c._id}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3 text-sm cursor-pointer hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/40"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setSelectedCandidates((prev) =>
+                          checked ? prev.filter((id) => id !== c._id) : [...prev, c._id],
+                        )
+                      }
+                    />
+                    <div>
+                      <p className="font-medium">{c.fullName}</p>
+                      <p className="text-xs text-slate-500">
+                        {c.email} {c.candidateCode ? `• ${c.candidateCode}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+        </div>
       </Dialog>
     </div>
   );
@@ -756,6 +1520,46 @@ export const BrandingSettingsPage: React.FC = () => {
           </div>
         )}
       </Card>
+    </div>
+  );
+};
+
+export const NotificationsAdminPage: React.FC = () => {
+  const qc = useQueryClient();
+  const notifsQ = useQuery({
+    queryKey: ['admin-notifs'],
+    queryFn: () =>
+      apiFetch<Array<{ _id: string; title: string; message: string; category: string; read: boolean; createdAt: string }>>('/notifications'),
+  });
+
+  const markRead = async (id: string) => {
+    await apiFetch(`/notifications/${id}/read`, { method: 'PATCH' });
+    void qc.invalidateQueries({ queryKey: ['admin-notifs'] });
+  };
+
+  return (
+    <div className="space-y-5">
+      <h1 className="text-2xl font-bold">Notifications</h1>
+      <DataTable
+        columns={[
+          { key: 'title', header: 'Title', render: (r) => <span className="font-medium">{r.title}</span> },
+          { key: 'msg', header: 'Message', render: (r) => r.message },
+          { key: 'cat', header: 'Category', render: (r) => <StatusBadge tone="info" label={r.category} /> },
+          { key: 'st', header: 'Status', render: (r) => (r.read ? 'Read' : 'Unread') },
+          {
+            key: 'act',
+            header: 'Action',
+            render: (r) =>
+              !r.read ? (
+                <Button size="sm" variant="outline" onClick={() => void markRead(r._id)}>
+                  Mark Read
+                </Button>
+              ) : null,
+          },
+        ]}
+        rows={notifsQ.data ?? []}
+        keyExtractor={(r) => r._id}
+      />
     </div>
   );
 };

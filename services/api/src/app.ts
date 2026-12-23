@@ -6,6 +6,7 @@ import helmet from 'helmet';
 import { Server as SocketIOServer } from 'socket.io';
 import { env } from './config/env.js';
 import { errorHandler } from './middleware/http.js';
+import { sanitizeNoSql } from './middleware/sanitize.js';
 import { adminRouter } from './routes/admin.js';
 import { authRouter } from './routes/auth.js';
 import { examRouter } from './routes/exams.js';
@@ -30,14 +31,35 @@ export function createApp() {
     }),
   );
   app.use(express.json({ limit: '10mb' }));
+  app.use(sanitizeNoSql);
   app.use(
     rateLimit({
       windowMs: 60 * 1000,
-      max: 300,
+      max: 2000, // Supports multi-candidate exam centres sharing a single NAT IP
       standardHeaders: true,
       legacyHeaders: false,
     }),
   );
+
+  // Only rate-limit repeated FAILED login/reset attempts per IP+email so valid students/centres are never locked out
+  const failedAuthLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 50,
+    skipSuccessfulRequests: true,
+    keyGenerator: (req) => {
+      const email = typeof req.body?.email === 'string' ? req.body.email.toLowerCase() : 'anon';
+      return `${req.ip}:${email}`;
+    },
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+      success: false,
+      error: {
+        code: 'RATE_LIMITED',
+        message: 'Too many failed login attempts for this account. Please wait 15 minutes or reset your password.',
+      },
+    },
+  });
 
   // Socket.IO rooms for real-time invigilator alerts & candidate session messaging
   io.on('connection', (socket) => {
@@ -88,6 +110,8 @@ export function createApp() {
     });
   });
 
+  app.use('/api/v1/auth/login', failedAuthLimiter);
+  app.use('/api/v1/auth/password-reset/request', failedAuthLimiter);
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1', adminRouter);
   app.use('/api/v1', examRouter);

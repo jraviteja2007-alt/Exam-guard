@@ -8,7 +8,7 @@ dotenv.config();
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   API_PORT: z.coerce.number().default(4000),
-  CORS_ORIGIN: z.string().default('http://localhost:5173'),
+  CORS_ORIGIN: z.string().default('http://localhost:5173,http://127.0.0.1:5173'),
   MONGODB_URI: z.string().default('mongodb://127.0.0.1:27017/examguard_ai'),
   JWT_ACCESS_SECRET: z.string().min(16).default('examguard-dev-access-secret-key-change-in-prod'),
   JWT_REFRESH_SECRET: z.string().min(16).default('examguard-dev-refresh-secret-key-change-in-prod'),
@@ -27,3 +27,16 @@ const envSchema = z.object({
 });
 
 export const env = envSchema.parse(process.env);
+
+if (env.NODE_ENV === 'production') {
+  const weakSecrets = [
+    env.JWT_ACCESS_SECRET,
+    env.JWT_REFRESH_SECRET,
+    env.EVIDENCE_SIGNING_SECRET,
+    env.PACKAGE_SIGNING_SECRET,
+  ].some((s) => s.includes('dev') || s.includes('change-me'));
+
+  if (weakSecrets || env.ENCRYPTION_KEY_HEX === '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef') {
+    throw new Error('[ExamGuard Security] Refusing to start in production with default development secrets.');
+  }
+}

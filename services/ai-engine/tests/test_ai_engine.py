@@ -75,3 +75,23 @@ def test_audio_vad_detects_speech_band_vs_silence():
     assert body["rms_energy"] > 0.1
     if body["model_version"] == "numpy-spectral-vad":
         assert any(o["event_type"] == "SPEECH_ACTIVITY" for o in body["observations"])
+
+
+def test_mediapipe_head_pose_frontal_is_near_zero():
+    from types import SimpleNamespace
+    from app.main import face_detector
+
+    # Normalized frontal 2D landmarks mapped into 480x360
+    pts = {
+        1: (0.50, 0.50),
+        152: (0.50, 0.72),
+        33: (0.42, 0.42),
+        263: (0.58, 0.42),
+        61: (0.45, 0.61),
+        291: (0.55, 0.61),
+    }
+    lms = {idx: SimpleNamespace(x=xy[0], y=xy[1]) for idx, xy in pts.items()}
+    pose = face_detector._estimate_head_pose_from_landmarks(lms, 480, 360)
+    assert abs(pose["yaw"]) < 10.0
+    assert abs(pose["pitch"]) < 15.0
+    assert abs(pose["roll"]) < 10.0

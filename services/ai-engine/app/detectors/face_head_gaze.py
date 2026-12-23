@@ -159,12 +159,12 @@ class FaceHeadGazeDetector:
         )
         model_points = np.array(
             [
-                (0.0, 0.0, 0.0),
-                (0.0, -330.0, -65.0),
-                (-225.0, 170.0, -135.0),
-                (225.0, 170.0, -135.0),
-                (-150.0, -150.0, -125.0),
-                (150.0, -150.0, -125.0),
+                (0.0, 0.0, 0.0),         # Nose tip
+                (0.0, 330.0, 65.0),      # Chin (Y-down, Z into screen)
+                (-225.0, -170.0, 135.0), # Left eye outer corner
+                (225.0, -170.0, 135.0),  # Right eye outer corner
+                (-150.0, 150.0, 125.0),  # Left mouth corner
+                (150.0, 150.0, 125.0),   # Right mouth corner
             ],
             dtype=np.float64,
         )
@@ -178,11 +178,14 @@ class FaceHeadGazeDetector:
         if not ok:
             return {"yaw": 0.0, "pitch": 0.0, "roll": 0.0}
         rmat, _ = cv2.Rodrigues(rot_vec)
-        angles, *_ = cv2.RQDecomp3x3(rmat)
+        sy = float(np.sqrt(rmat[0, 0] ** 2 + rmat[1, 0] ** 2))
+        pitch = float(np.degrees(np.arctan2(rmat[2, 1], rmat[2, 2])))
+        yaw = float(np.degrees(np.arctan2(-rmat[2, 0], sy)))
+        roll = float(np.degrees(np.arctan2(rmat[1, 0], rmat[0, 0])))
         return {
-            "pitch": round(float(angles[0]), 2),
-            "yaw": round(float(angles[1]), 2),
-            "roll": round(float(angles[2]), 2),
+            "pitch": round(pitch, 2),
+            "yaw": round(yaw, 2),
+            "roll": round(roll, 2),
         }
 
     def _analyze_opencv(
@@ -294,15 +297,18 @@ class FaceHeadGazeDetector:
         face_center_x = (fx + fw / 2) / w
         face_center_y = (fy + fh / 2) / h
 
-        if len(eyes) >= 2:
-            sorted_eyes = sorted(eyes, key=lambda e: e[0])[:2]
-            e1, e2 = sorted_eyes[0], sorted_eyes[1]
+        left_eyes = [e for e in eyes if (e[0] + e[2] / 2) < fw * 0.48]
+        right_eyes = [e for e in eyes if (e[0] + e[2] / 2) > fw * 0.52]
+
+        if left_eyes and right_eyes:
+            e1 = max(left_eyes, key=lambda e: e[2] * e[3])
+            e2 = max(right_eyes, key=lambda e: e[2] * e[3])
             c1x, c1y = e1[0] + e1[2] / 2, e1[1] + e1[3] / 2
             c2x, c2y = e2[0] + e2[2] / 2, e2[1] + e2[3] / 2
             eye_mid_x = (c1x + c2x) / (2 * fw)
             eye_mid_y = (c1y + c2y) / (2 * fh)
-            yaw_deg = float((eye_mid_x - 0.5) * 90.0)
-            pitch_deg = float((eye_mid_y - 0.34) * 70.0)
+            yaw_deg = float(np.clip((eye_mid_x - 0.5) * 70.0, -35.0, 35.0))
+            pitch_deg = float(np.clip((eye_mid_y - 0.34) * 55.0, -35.0, 35.0))
             roll_deg = float(np.degrees(np.arctan2(c2y - c1y, max(1.0, c2x - c1x))))
             head_pose = {
                 "yaw": round(yaw_deg, 2),
@@ -314,10 +320,10 @@ class FaceHeadGazeDetector:
                 "y": round(float(np.clip(eye_mid_y, 0.0, 1.0)), 3),
             }
         else:
-            # Gentle fallback from face offset relative to calibrated center
+            # Gentle fallback from face offset relative to frame center
             head_pose = {
-                "yaw": round(float((face_center_x - 0.5) * 40.0), 2),
-                "pitch": round(float((face_center_y - 0.5) * 35.0), 2),
+                "yaw": round(float((face_center_x - 0.5) * 30.0), 2),
+                "pitch": round(float((face_center_y - 0.5) * 25.0), 2),
                 "roll": 0.0,
             }
 

@@ -64,4 +64,14 @@ const userSchema = new Schema<IUser>(
 userSchema.index({ organizationId: 1, role: 1 });
 userSchema.index({ organizationId: 1, candidateCode: 1 });
 
+userSchema.set('toJSON', {
+  transform: (_doc, ret) => {
+    const obj = ret as unknown as Record<string, unknown>;
+    delete obj.passwordHash;
+    delete obj.mfaSecret;
+    delete obj.passwordResetTokenHash;
+    return obj;
+  },
+});
+
 export const UserModel = mongoose.model<IUser>('User', userSchema);

@@ -4,6 +4,7 @@ import type { DifficultyLevel, QuestionType } from '@examguard/types';
 export interface IQuestion extends Document {
   organizationId: mongoose.Types.ObjectId;
   subject: string;
+  sectionName: string;
   category: string;
   difficulty: DifficultyLevel;
   type: QuestionType;
@@ -41,6 +42,7 @@ const questionSchema = new Schema<IQuestion>(
   {
     organizationId: { type: Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
     subject: { type: String, required: true, trim: true, index: true },
+    sectionName: { type: String, default: 'General', trim: true, index: true },
     category: { type: String, required: true, trim: true },
     difficulty: { type: String, enum: ['EASY', 'MEDIUM', 'HARD'], default: 'MEDIUM', index: true },
     type: {
