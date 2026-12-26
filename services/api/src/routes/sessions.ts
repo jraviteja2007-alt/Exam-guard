@@ -732,6 +732,36 @@ sessionRouter.post(
   },
 );
 
+// Admin / Invigilator Re-Exam: reset a submitted or terminated session so candidate can rewrite fresh
+sessionRouter.post(
+  '/sessions/:id/reexam',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER', 'INVIGILATOR'),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const session = await ExamSessionModel.findOne({ _id: req.params.id, organizationId: orgId });
+    if (!session) {
+      fail(res, 404, 'SESSION_NOT_FOUND', 'Session not found.');
+      return;
+    }
+
+    await ExamResultModel.deleteMany({ sessionId: session._id, organizationId: orgId });
+    await ExamSessionModel.deleteOne({ _id: session._id, organizationId: orgId });
+
+    await AuditLogModel.create({
+      organizationId: orgId,
+      actorId: req.auth!.userId,
+      actorRole: req.auth!.role,
+      action: 'SESSION_REEXAM_GRANTED',
+      targetType: 'ExamSession',
+      targetId: session._id.toString(),
+      details: { candidateId: session.candidateId.toString(), examId: session.examId.toString() },
+    });
+
+    ok(res, { reset: true, candidateId: session.candidateId.toString(), examId: session.examId.toString() });
+  },
+);
+
 // Detailed Result Inspection: candidate's selected options vs correct answers
 sessionRouter.get(
   '/results/:sessionId/inspect',

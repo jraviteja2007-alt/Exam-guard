@@ -1180,6 +1180,14 @@ export const UsersAdminPage: React.FC = () => {
     void qc.invalidateQueries({ queryKey: ['users'] });
   };
 
+  const grantReexam = async (sessionId: string) => {
+    await apiFetch(`/sessions/${sessionId}/reexam`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    void qc.invalidateQueries({ queryKey: ['users'] });
+  };
+
   const createUser = async (e: React.FormEvent) => {
     e.preventDefault();
     await apiFetch('/users', {
@@ -1255,11 +1263,17 @@ export const UsersAdminPage: React.FC = () => {
             render: (r) => {
               const s = r.latestSession;
               const canRescue = s && (s.status === 'TERMINATED' || s.status === 'TERMINATED_TECH' || s.status === 'PAUSED');
+              const canReexam = Boolean(s);
               return (
                 <div className="flex flex-wrap items-center gap-1.5">
                   {canRescue && (
                     <Button size="sm" onClick={() => void rescueSession(s._id)}>
                       Exam Rescue (+10m)
+                    </Button>
+                  )}
+                  {canReexam && s && (
+                    <Button size="sm" variant="outline" onClick={() => void grantReexam(s._id)}>
+                      Re-Exam (Rewrite)
                     </Button>
                   )}
                   <Button size="sm" variant="outline" onClick={() => void toggleActive(r._id, r.isActive)}>
