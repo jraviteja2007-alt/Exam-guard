@@ -19,6 +19,7 @@ import type {
   QuestionPaletteStatus,
 } from '@examguard/types';
 import { DEFAULT_MONITORING_RULES, EVENT_LABELS } from '@examguard/config';
+import { analyzeCanvasInBrowser } from '../../lib/browserFaceProctor';
 import {
   BrowserActivityMonitor,
   TemporalEventProcessor,
@@ -405,6 +406,36 @@ export const ExamInterface: React.FC = () => {
         technicalQuality: ReturnType<typeof buildTechnicalQualityBaseline>;
       }> = [];
 
+      let usedBrowserAi = false;
+      try {
+        const localRes = await analyzeCanvasInBrowser(canvas);
+        if (localRes) {
+          usedBrowserAi = true;
+          const quality = buildTechnicalQualityBaseline();
+          for (const o of localRes.observations) {
+            observations.push({
+              eventType: o.eventType as CandidateAnswer['paletteStatus'] & never,
+              confidence: o.confidence,
+              observedAtMs: Date.now(),
+              technicalQuality: quality,
+            });
+            const immediateLabel = ISSUE_DISPLAY_NAMES[o.eventType] ?? o.eventType;
+            setActiveIssue(immediateLabel);
+            setCalmWarning(`${immediateLabel} detected — please follow examination rules.`);
+            if (o.eventType === 'MULTIPLE_FACES') {
+              await persistEvent(
+                processorRef.current?.recordTransition('MULTIPLE_FACES', quality) ?? undefined,
+                frameBase64,
+              );
+              terminateForViolation('Multiple Members / Faces Detected — Policy rule violated during active examination');
+              return;
+            }
+          }
+        }
+      } catch {
+        // fall through to API proxy if needed
+      }
+
       try {
         const data = await apiFetch<{
           face_count?: number;
@@ -460,23 +491,20 @@ export const ExamInterface: React.FC = () => {
           setCalmWarning(`${dir} — please keep your face centered toward the screen.`);
         }
       } catch {
-        // Fallback when Python AI Engine is unreachable (e.g., single-service Render without AI Docker):
-        // Use browser FaceDetector API if available
-        const winAny = window as unknown as { FaceDetector?: new () => { detect: (img: HTMLCanvasElement) => Promise<unknown[]> } };
-        if (winAny.FaceDetector) {
-          try {
-            const fd = new winAny.FaceDetector();
-            const faces = await fd.detect(canvas);
-            if (faces.length > 1) {
-              terminateForViolation('Multiple Members / Faces Detected — Policy rule violated during active examination');
-              return;
+        // If Python AI Engine is unreachable and MediaPipe WASM already ran, browser AI handled face & head pose!
+        if (!usedBrowserAi) {
+          const winAny = window as unknown as { FaceDetector?: new () => { detect: (img: HTMLCanvasElement) => Promise<unknown[]> } };
+          if (winAny.FaceDetector) {
+            try {
+              const fd = new winAny.FaceDetector();
+              const faces = await fd.detect(canvas);
+              if (faces.length > 1) {
+                terminateForViolation('Multiple Members / Faces Detected — Policy rule violated during active examination');
+                return;
+              }
+            } catch {
+              // ignore
             }
-            if (faces.length === 0) {
-              setActiveIssue('No Face Visible');
-              setCalmWarning('No face detected in camera frame — please stay centered in front of the webcam.');
-            }
-          } catch {
-            // ignore FaceDetector runtime error
           }
         }
       }
