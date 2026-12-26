@@ -1264,21 +1264,22 @@ export const UsersAdminPage: React.FC = () => {
               const s = r.latestSession;
               const canRescue = s && (s.status === 'TERMINATED' || s.status === 'TERMINATED_TECH' || s.status === 'PAUSED');
               return (
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-nowrap items-center gap-2 whitespace-nowrap">
                   {canRescue && (
-                    <Button size="sm" variant="secondary" onClick={() => void rescueSession(s._id)}>
+                    <Button size="sm" variant="secondary" className="whitespace-nowrap" onClick={() => void rescueSession(s._id)}>
                       Exam Rescue (+10m)
                     </Button>
                   )}
                   <Button
                     size="sm"
+                    className="whitespace-nowrap"
                     disabled={!s}
                     title={s ? 'Reset exam attempt so candidate can take the exam again' : 'No exam session to reset'}
                     onClick={() => s && void grantReexam(s._id)}
                   >
                     Re-Exam
                   </Button>
-                  <Button size="sm" variant="outline" onClick={() => void toggleActive(r._id, r.isActive)}>
+                  <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => void toggleActive(r._id, r.isActive)}>
                     {r.isActive ? 'Deactivate' : 'Activate'}
                   </Button>
                 </div>
