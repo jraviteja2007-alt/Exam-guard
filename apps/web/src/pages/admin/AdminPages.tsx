@@ -1208,6 +1208,12 @@ export const UsersAdminPage: React.FC = () => {
     void qc.invalidateQueries({ queryKey: ['users'] });
   };
 
+  const removeUser = async (id: string, name: string) => {
+    if (!window.confirm(`Remove ${name} permanently? This also removes their exam sessions.`)) return;
+    await apiFetch(`/users/${id}`, { method: 'DELETE' });
+    void qc.invalidateQueries({ queryKey: ['users'] });
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1281,6 +1287,9 @@ export const UsersAdminPage: React.FC = () => {
                   </Button>
                   <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => void toggleActive(r._id, r.isActive)}>
                     {r.isActive ? 'Deactivate' : 'Activate'}
+                  </Button>
+                  <Button size="sm" variant="danger" className="whitespace-nowrap" onClick={() => void removeUser(r._id, r.fullName)}>
+                    Remove
                   </Button>
                 </div>
               );

@@ -298,3 +298,40 @@ adminRouter.patch(
     ok(res, user);
   },
 );
+
+adminRouter.delete(
+  '/users/:id',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN'),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    if (req.params.id === req.auth!.userId) {
+      fail(res, 400, 'CANNOT_DELETE_SELF', 'You cannot remove your own administrator account.');
+      return;
+    }
+
+    const user = await UserModel.findOneAndDelete({
+      _id: req.params.id,
+      organizationId: orgId,
+    }).select('_id email role fullName');
+
+    if (!user) {
+      fail(res, 404, 'NOT_FOUND', 'User not found in your organization.');
+      return;
+    }
+
+    await ExamSessionModel.deleteMany({ candidateId: user._id, organizationId: orgId });
+
+    await AuditLogModel.create({
+      organizationId: orgId,
+      actorId: req.auth!.userId,
+      actorRole: req.auth!.role,
+      action: 'USER_REMOVED',
+      targetType: 'User',
+      targetId: user._id.toString(),
+      details: { email: user.email, role: user.role },
+    });
+
+    ok(res, { removed: true, id: user._id.toString() });
+  },
+);
