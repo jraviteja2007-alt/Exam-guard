@@ -367,6 +367,16 @@ export const ExamInterface: React.FC = () => {
           void videoRef.current.play();
         }
         if (stream.getAudioTracks().length > 0) {
+          const micTrack = stream.getAudioTracks()[0];
+          micTrack.onended = () => {
+            setActiveIssue('Microphone Disconnected');
+            setCalmWarning('Your microphone connection was interrupted. Please reconnect your microphone.');
+            const evt = processorRef.current?.recordTransition(
+              'MICROPHONE_DISABLED',
+              buildTechnicalQualityBaseline({ microphoneAvailable: false, isTechnicalFailure: true }),
+            );
+            void persistEvent(evt);
+          };
           try {
             audioCtx = new AudioContext();
             const src = audioCtx.createMediaStreamSource(stream);
@@ -376,6 +386,19 @@ export const ExamInterface: React.FC = () => {
           } catch {
             // AudioContext unavailable
           }
+        }
+        if (stream.getVideoTracks().length > 0) {
+          stream.getVideoTracks()[0].onended = () => {
+            cameraOkRef.current = false;
+            setCameraOk(false);
+            setActiveIssue('Camera Disconnected');
+            setCalmWarning('Your camera connection was interrupted. Please keep your webcam active.');
+            const evt = processorRef.current?.recordTransition(
+              'CAMERA_DISABLED',
+              buildTechnicalQualityBaseline({ cameraAvailable: false, isTechnicalFailure: true }),
+            );
+            void persistEvent(evt);
+          };
         }
       })
       .catch(() => {
@@ -408,7 +431,10 @@ export const ExamInterface: React.FC = () => {
 
       let usedBrowserAi = false;
       try {
-        const localRes = await analyzeCanvasInBrowser(canvas);
+        const localRes = await analyzeCanvasInBrowser(
+          canvas,
+          Boolean(user?.accommodations?.gazeAccommodation),
+        );
         if (localRes) {
           usedBrowserAi = true;
           const quality = buildTechnicalQualityBaseline();

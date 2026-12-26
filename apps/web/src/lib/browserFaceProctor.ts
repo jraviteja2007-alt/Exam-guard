@@ -44,6 +44,7 @@ async function getFaceLandmarker(): Promise<FaceLandmarker | null> {
 
 export async function analyzeCanvasInBrowser(
   canvas: HTMLCanvasElement,
+  gazeAccommodation = false,
 ): Promise<BrowserFaceAnalysis | null> {
   const landmarker = await getFaceLandmarker();
   if (!landmarker) return null;
@@ -90,6 +91,18 @@ export async function analyzeCanvasInBrowser(
       observations.push({ eventType: 'HEAD_TURN_UP', confidence: 0.82 });
     } else if (pitch >= 16) {
       observations.push({ eventType: 'HEAD_TURN_DOWN', confidence: 0.82 });
+    }
+  }
+
+  // Iris-based gaze estimation (landmarks 468 = left iris, 33/133 = left eye corners)
+  if (!gazeAccommodation && lm[468] && lm[33] && lm[133]) {
+    const eyeSpan = Math.abs(lm[133].x - lm[33].x);
+    if (eyeSpan > 0.01) {
+      const minX = Math.min(lm[33].x, lm[133].x);
+      const ratio = (lm[468].x - minX) / eyeSpan;
+      if (ratio < 0.28 || ratio > 0.72) {
+        observations.push({ eventType: 'GAZE_AWAY', confidence: 0.78 });
+      }
     }
   }
 
