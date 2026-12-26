@@ -7,6 +7,7 @@ export interface BrowserMonitorCallbacks {
 
 export interface BrowserMonitorOptions {
   blockClipboard?: boolean;
+  blockContextMenu?: boolean;
   monitorFullscreen?: boolean;
 }
 
@@ -54,6 +55,11 @@ export class BrowserActivityMonitor {
     const onCopy = handleClipboard('copy');
     const onPaste = handleClipboard('paste');
     const onCut = handleClipboard('cut');
+    const onContextMenu = (e: MouseEvent) => {
+      if (this.options.blockContextMenu) {
+        e.preventDefault();
+      }
+    };
 
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('blur', handleBlur);
@@ -61,6 +67,7 @@ export class BrowserActivityMonitor {
     document.addEventListener('copy', onCopy);
     document.addEventListener('paste', onPaste);
     document.addEventListener('cut', onCut);
+    document.addEventListener('contextmenu', onContextMenu);
 
     this.cleanupFns.push(
       () => document.removeEventListener('visibilitychange', handleVisibility),
@@ -69,6 +76,7 @@ export class BrowserActivityMonitor {
       () => document.removeEventListener('copy', onCopy),
       () => document.removeEventListener('paste', onPaste),
       () => document.removeEventListener('cut', onCut),
+      () => document.removeEventListener('contextmenu', onContextMenu),
     );
   }
 

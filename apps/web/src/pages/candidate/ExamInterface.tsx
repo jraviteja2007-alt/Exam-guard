@@ -270,9 +270,9 @@ export const ExamInterface: React.FC = () => {
     };
   }, [sessionId]);
 
-  // Webcam + AI Engine + Browser Activity Monitoring loop
+  // Webcam + AI Engine + Browser Activity Monitoring loop (starts after 30s pre-start banner)
   useEffect(() => {
-    if (!sessionId || !exam) return;
+    if (!sessionId || !exam || preStartSeconds > 0 || Boolean(terminatedReason)) return;
 
     const ISSUE_DISPLAY_NAMES: Record<string, string> = {
       ...EVENT_LABELS,
@@ -334,8 +334,16 @@ export const ExamInterface: React.FC = () => {
             );
           }
         },
+        onClipboardAttempt: (action) => {
+          setActiveIssue(`Clipboard (${action.toUpperCase()}) Blocked`);
+          setCalmWarning(`Clipboard ${action} is disabled during the examination.`);
+        },
       },
-      { blockClipboard: false, monitorFullscreen: Boolean(exam.monitoringPolicyId?.fullscreenRequired) },
+      {
+        blockClipboard: true,
+        blockContextMenu: true,
+        monitorFullscreen: Boolean(exam.monitoringPolicyId?.fullscreenRequired),
+      },
     );
     browserMonitor.start();
 
@@ -418,7 +426,7 @@ export const ExamInterface: React.FC = () => {
       browserMonitor.stop();
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
-  }, [sessionId, exam, user]);
+  }, [sessionId, exam, user, preStartSeconds, terminatedReason]);
 
   const currentQuestion = exam?.questionIds[currentIdx];
 

@@ -258,8 +258,13 @@ sessionRouter.put(
       fail(res, 403, 'FORBIDDEN', 'Access denied.');
       return;
     }
-    if (session.status === 'SUBMITTED' || session.status === 'AUTO_SUBMITTED') {
-      fail(res, 409, 'SESSION_CLOSED', 'Cannot modify answers after submission.');
+    if (
+      session.status === 'SUBMITTED' ||
+      session.status === 'AUTO_SUBMITTED' ||
+      session.status === 'TERMINATED' ||
+      session.status === 'TERMINATED_TECH'
+    ) {
+      fail(res, 409, 'SESSION_CLOSED', 'Cannot modify answers after submission or termination.');
       return;
     }
     if (isSessionExpired(session.authorizedEndAt)) {
