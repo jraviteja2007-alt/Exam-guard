@@ -9,6 +9,11 @@ export interface BrowserFaceAnalysis {
 }
 
 let landmarkerPromise: Promise<FaceLandmarker | null> | null = null;
+let lastLandmarkerError: string | null = null;
+
+export function getBrowserAiStatus(): { ready: boolean; error: string | null } {
+  return { ready: landmarkerPromise !== null && lastLandmarkerError === null, error: lastLandmarkerError };
+}
 
 async function getFaceLandmarker(): Promise<FaceLandmarker | null> {
   if (!landmarkerPromise) {
@@ -16,25 +21,30 @@ async function getFaceLandmarker(): Promise<FaceLandmarker | null> {
       try {
         const vision = await FilesetResolver.forVisionTasks('/mediapipe-wasm');
         try {
+          lastLandmarkerError = null;
           return await FaceLandmarker.createFromOptions(vision, {
             baseOptions: { modelAssetPath: '/models/face_landmarker.task', delegate: 'GPU' },
             runningMode: 'IMAGE',
             numFaces: 4,
-            minFaceDetectionConfidence: 0.45,
-            minFacePresenceConfidence: 0.45,
-            minTrackingConfidence: 0.45,
+            minFaceDetectionConfidence: 0.4,
+            minFacePresenceConfidence: 0.4,
+            minTrackingConfidence: 0.4,
           });
         } catch {
+          lastLandmarkerError = null;
           return await FaceLandmarker.createFromOptions(vision, {
             baseOptions: { modelAssetPath: '/models/face_landmarker.task', delegate: 'CPU' },
             runningMode: 'IMAGE',
             numFaces: 4,
-            minFaceDetectionConfidence: 0.45,
-            minFacePresenceConfidence: 0.45,
-            minTrackingConfidence: 0.45,
+            minFaceDetectionConfidence: 0.4,
+            minFacePresenceConfidence: 0.4,
+            minTrackingConfidence: 0.4,
           });
         }
-      } catch {
+      } catch (err) {
+        lastLandmarkerError = err instanceof Error ? err.message : 'MediaPipe init failed';
+        console.error('[ExamGuard MediaPipe]', err);
+        landmarkerPromise = null;
         return null;
       }
     })();

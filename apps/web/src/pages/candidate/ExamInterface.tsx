@@ -413,6 +413,7 @@ export const ExamInterface: React.FC = () => {
 
     const aiInterval = window.setInterval(async () => {
       if (!videoRef.current || !canvasRef.current || !streamRef.current) return;
+      if (videoRef.current.readyState < 2 || videoRef.current.videoWidth === 0) return;
       const canvas = canvasRef.current;
       canvas.width = 480;
       canvas.height = 360;
