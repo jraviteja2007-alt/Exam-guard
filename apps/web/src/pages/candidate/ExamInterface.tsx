@@ -79,6 +79,7 @@ export const ExamInterface: React.FC = () => {
   const [cameraOk, setCameraOk] = useState(true);
   const [candidatePhoto, setCandidatePhoto] = useState<string | null>(null);
   const [showIdentityBanner, setShowIdentityBanner] = useState(true);
+  const [preStartSeconds, setPreStartSeconds] = useState<number>(30);
   const [activeIssue, setActiveIssue] = useState<string | null>(null);
   const [terminatedReason, setTerminatedReason] = useState<string | null>(null);
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
@@ -199,9 +200,18 @@ export const ExamInterface: React.FC = () => {
     [sessionId, submitting, navigate],
   );
 
+  // 30-second Pre-Start Banner countdown
+  useEffect(() => {
+    if (!exam || terminatedReason || submittedSuccess || preStartSeconds <= 0) return;
+    const t = window.setInterval(() => {
+      setPreStartSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [exam, terminatedReason, submittedSuccess, preStartSeconds]);
+
   // Authoritative countdown tick & heartbeat
   useEffect(() => {
-    if (!sessionId) return;
+    if (!sessionId || preStartSeconds > 0) return;
     const timer = window.setInterval(() => {
       setRemainingSeconds((prev) => {
         if (prev <= 1) {
@@ -229,7 +239,7 @@ export const ExamInterface: React.FC = () => {
       window.clearInterval(timer);
       window.clearInterval(hb);
     };
-  }, [sessionId, cameraOk, handleSubmitExam]);
+  }, [sessionId, preStartSeconds, cameraOk, handleSubmitExam]);
 
   // Network listeners & automatic offline-cache flush on reconnect
   useEffect(() => {
@@ -277,6 +287,16 @@ export const ExamInterface: React.FC = () => {
       PHONE_DETECTED: 'Mobile Phone Detected',
     };
 
+    const terminateForViolation = (reason: string) => {
+      setActiveIssue(reason);
+      setTerminatedReason(reason);
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      void apiFetch(`/sessions/${sessionId}/terminate`, {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      }).catch(() => {});
+    };
+
     const persistEvent = async (
       evt: ReturnType<TemporalEventProcessor['recordTransition']> | undefined,
       snapshot?: string,
@@ -293,6 +313,9 @@ export const ExamInterface: React.FC = () => {
       } catch {
         // offline queueing handled gracefully
       }
+      if (['TAB_SWITCH', 'WINDOW_FOCUS_LOST', 'PHONE_DETECTED', 'MULTIPLE_FACES'].includes(evt.eventType)) {
+        terminateForViolation(`${issueLabel} — Policy rule violated during active examination`);
+      }
     };
 
     const browserMonitor = new BrowserActivityMonitor(
@@ -303,15 +326,12 @@ export const ExamInterface: React.FC = () => {
             buildTechnicalQualityBaseline({ cameraAvailable: cameraOkRef.current }),
           );
           void persistEvent(evt);
-          if (eventType === 'TAB_SWITCH') {
-            const reason = 'Tab switch detected during active examination';
-            setActiveIssue('Tab Switch Detected');
-            setTerminatedReason(reason);
-            streamRef.current?.getTracks().forEach((t) => t.stop());
-            void apiFetch(`/sessions/${sessionId}/terminate`, {
-              method: 'POST',
-              body: JSON.stringify({ reason }),
-            }).catch(() => {});
+          if (eventType === 'TAB_SWITCH' || eventType === 'WINDOW_FOCUS_LOST') {
+            terminateForViolation(
+              eventType === 'TAB_SWITCH'
+                ? 'Tab switch detected during active examination'
+                : 'Exam window focus lost during active examination',
+            );
           }
         },
       },
@@ -519,6 +539,69 @@ export const ExamInterface: React.FC = () => {
           <Button className="w-full" onClick={() => navigate('/candidate', { replace: true })}>
             Return to Candidate Portal
           </Button>
+        </Card>
+      </div>
+    );
+  }
+
+  if (preStartSeconds > 0) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-100 p-4 dark:bg-slate-950">
+        <Card className="max-w-2xl w-full space-y-5 border-blue-200 p-6 sm:p-8 dark:border-blue-900">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4 dark:border-slate-800">
+            <div>
+              <span className="text-xs font-semibold uppercase tracking-wide text-blue-600">
+                Pre-Examination Verification & Instructions
+              </span>
+              <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">{exam.title}</h1>
+            </div>
+            <div className="flex items-center gap-2 rounded-xl border border-blue-300 bg-blue-50 px-4 py-2 font-mono text-lg font-bold text-blue-700 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
+              <Clock className="h-5 w-5" />
+              <span>{preStartSeconds}s</span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900">
+            {candidatePhoto ? (
+              <img
+                src={candidatePhoto}
+                alt={user?.fullName ?? 'Candidate'}
+                className="h-20 w-20 rounded-xl border border-blue-300 object-cover"
+              />
+            ) : (
+              <div className="flex h-20 w-20 items-center justify-center rounded-xl bg-blue-600 text-2xl font-bold text-white">
+                {(user?.fullName ?? 'C').charAt(0)}
+              </div>
+            )}
+            <div className="space-y-1 text-sm">
+              <p className="font-bold text-slate-900 dark:text-slate-100">{user?.fullName}</p>
+              <p className="text-slate-600 dark:text-slate-400">
+                Candidate ID: <strong>{user?.candidateCode ?? 'CAND'}</strong> • {user?.email}
+              </p>
+              <p className="text-slate-600 dark:text-slate-400">
+                Duration: <strong>{exam.durationMinutes} mins</strong> • Questions: <strong>{exam.questionIds.length}</strong>
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-sm text-slate-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-slate-200">
+            <p className="font-semibold">Mandatory Examination Rules (Read Carefully):</p>
+            <ul className="list-disc list-inside space-y-1 text-xs sm:text-sm">
+              <li>Do not switch tabs or leave the exam window — tab switching terminates the examination immediately.</li>
+              <li>Ensure only you are visible in the webcam; multiple faces or mobile phones will terminate the session.</li>
+              <li>Keep your face centered in good lighting and avoid background speech or unauthorized voices.</li>
+              <li>Answers save automatically after every selection.</li>
+            </ul>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <span className="text-xs text-slate-500">
+              Examination starts automatically when the 30-second timer reaches 0.
+            </span>
+            <Button onClick={() => setPreStartSeconds(0)}>
+              Start Examination Now ({preStartSeconds}s)
+            </Button>
+          </div>
         </Card>
       </div>
     );
