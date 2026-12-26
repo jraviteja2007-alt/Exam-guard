@@ -348,6 +348,9 @@ export const ExamInterface: React.FC = () => {
     browserMonitor.start();
 
     let cancelled = false;
+    let audioCtx: AudioContext | null = null;
+    let analyser: AnalyserNode | null = null;
+
     navigator.mediaDevices
       .getUserMedia({ video: { width: 480, height: 360 }, audio: true })
       .then((stream) => {
@@ -361,6 +364,17 @@ export const ExamInterface: React.FC = () => {
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           void videoRef.current.play();
+        }
+        if (stream.getAudioTracks().length > 0) {
+          try {
+            audioCtx = new AudioContext();
+            const src = audioCtx.createMediaStreamSource(stream);
+            analyser = audioCtx.createAnalyser();
+            analyser.fftSize = 2048;
+            src.connect(analyser);
+          } catch {
+            // AudioContext unavailable
+          }
         }
       })
       .catch(() => {
@@ -382,9 +396,19 @@ export const ExamInterface: React.FC = () => {
       if (!ctx) return;
       ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
       const frameBase64 = canvas.toDataURL('image/jpeg', 0.72);
+      setCandidatePhoto((prev) => prev ?? frameBase64);
+
+      const observations: Array<{
+        eventType: CandidateAnswer['paletteStatus'] & never;
+        confidence: number;
+        observedAtMs: number;
+        technicalQuality: ReturnType<typeof buildTechnicalQualityBaseline>;
+      }> = [];
 
       try {
         const data = await apiFetch<{
+          face_count?: number;
+          head_pose?: { yaw: number; pitch: number; roll: number };
           quality: { brightness: number; blur_score: number; is_technical_failure: boolean; failure_reason?: string };
           latency_ms: number;
           observations?: Array<{ event_type: CandidateAnswer['paletteStatus'] & never; confidence: number }>;
@@ -396,6 +420,7 @@ export const ExamInterface: React.FC = () => {
             gaze_accommodation: Boolean(user?.accommodations?.gazeAccommodation),
           }),
         });
+
         const quality = buildTechnicalQualityBaseline({
           frameBrightness: data.quality.brightness,
           blurScore: data.quality.blur_score,
@@ -403,27 +428,116 @@ export const ExamInterface: React.FC = () => {
           isTechnicalFailure: data.quality.is_technical_failure,
           failureReason: data.quality.failure_reason,
         });
-        const confirmed = processorRef.current?.ingestObservations(
-          (data.observations ?? []).map((o: { event_type: CandidateAnswer['paletteStatus'] & never; confidence: number }) => ({
+
+        for (const o of data.observations ?? []) {
+          observations.push({
             eventType: o.event_type,
             confidence: o.confidence,
             observedAtMs: Date.now(),
             technicalQuality: quality,
-          })),
-          Date.now(),
-        );
+          });
+          // Show immediate live issue banner for observed rule violations
+          const immediateLabel = ISSUE_DISPLAY_NAMES[o.event_type] ?? o.event_type;
+          setActiveIssue(immediateLabel);
+          setCalmWarning(`${immediateLabel} detected — please follow examination rules.`);
+          if (o.event_type === 'MULTIPLE_FACES' || o.event_type === 'PHONE_DETECTED') {
+            terminateForViolation(`${immediateLabel} — Policy rule violated during active examination`);
+            return;
+          }
+        }
+
+        if ((data.face_count ?? 1) > 1) {
+          terminateForViolation('Multiple Members / Faces Detected — Policy rule violated during active examination');
+          return;
+        }
+        if (data.face_count === 0 && !data.quality.is_technical_failure) {
+          setActiveIssue('No Face Visible');
+          setCalmWarning('No face detected in camera frame — please stay centered in front of the webcam.');
+        }
+        if (data.head_pose && (Math.abs(data.head_pose.yaw) >= 20 || Math.abs(data.head_pose.pitch) >= 20)) {
+          const dir = data.head_pose.yaw <= -20 ? 'Head is Turned Left' : data.head_pose.yaw >= 20 ? 'Head is Turned Right' : 'Head Pose Deviation';
+          setActiveIssue(dir);
+          setCalmWarning(`${dir} — please keep your face centered toward the screen.`);
+        }
+      } catch {
+        // Fallback when Python AI Engine is unreachable (e.g., single-service Render without AI Docker):
+        // Use browser FaceDetector API if available
+        const winAny = window as unknown as { FaceDetector?: new () => { detect: (img: HTMLCanvasElement) => Promise<unknown[]> } };
+        if (winAny.FaceDetector) {
+          try {
+            const fd = new winAny.FaceDetector();
+            const faces = await fd.detect(canvas);
+            if (faces.length > 1) {
+              terminateForViolation('Multiple Members / Faces Detected — Policy rule violated during active examination');
+              return;
+            }
+            if (faces.length === 0) {
+              setActiveIssue('No Face Visible');
+              setCalmWarning('No face detected in camera frame — please stay centered in front of the webcam.');
+            }
+          } catch {
+            // ignore FaceDetector runtime error
+          }
+        }
+      }
+
+      // Audio / Voice Activity Detection (AI Engine + local RMS fallback)
+      if (analyser) {
+        const pcm = new Float32Array(analyser.fftSize);
+        analyser.getFloatTimeDomainData(pcm);
+        let sumSq = 0;
+        for (let i = 0; i < pcm.length; i++) sumSq += pcm[i] * pcm[i];
+        const rms = Math.sqrt(sumSq / pcm.length);
+
+        try {
+          const aData = await apiFetch<{
+            speech_probability?: number;
+            observations?: Array<{ event_type: CandidateAnswer['paletteStatus'] & never; confidence: number }>;
+          }>('/proctoring/analyze/audio', {
+            method: 'POST',
+            body: JSON.stringify({
+              session_id: sessionId,
+              pcm_float32: Array.from(pcm.slice(0, 1600)),
+              sample_rate: audioCtx?.sampleRate ?? 16000,
+            }),
+          });
+          for (const o of aData.observations ?? []) {
+            observations.push({
+              eventType: o.event_type,
+              confidence: o.confidence,
+              observedAtMs: Date.now(),
+              technicalQuality: buildTechnicalQualityBaseline(),
+            });
+            setActiveIssue('Multiple Voices / Speech Identified');
+            setCalmWarning('Speech or background voice detected — maintain silence during the exam.');
+          }
+        } catch {
+          if (rms > 0.045) {
+            observations.push({
+              eventType: 'SPEECH_ACTIVITY' as CandidateAnswer['paletteStatus'] & never,
+              confidence: Math.min(0.95, 0.65 + rms),
+              observedAtMs: Date.now(),
+              technicalQuality: buildTechnicalQualityBaseline(),
+            });
+            setActiveIssue('Multiple Voices / Speech Identified');
+            setCalmWarning('Speech or background voice detected — maintain silence during the exam.');
+          }
+        }
+      }
+
+      if (observations.length > 0) {
+        const confirmed = processorRef.current?.ingestObservations(observations, Date.now());
         for (const evt of confirmed?.confirmedEvents ?? []) {
           await persistEvent(evt, frameBase64);
         }
-      } catch {
-        // AI Engine temporarily unavailable; browser monitoring continues
       }
-    }, 2000);
+    }, 900);
 
     return () => {
       cancelled = true;
       window.clearInterval(aiInterval);
       browserMonitor.stop();
+      void audioCtx?.close();
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, [sessionId, exam, user, preStartSeconds, terminatedReason]);
