@@ -9,6 +9,7 @@ import { AuditLogModel } from '../models/AuditLog.js';
 import { ExamCentreModel } from '../models/Operations.js';
 import { OrganizationModel } from '../models/Organization.js';
 import { UserModel } from '../models/User.js';
+import { ExamSessionModel } from '../models/ExamSession.js';
 
 export const adminRouter = Router();
 
@@ -161,8 +162,38 @@ adminRouter.get(
     const users = await UserModel.find(filter)
       .select('-passwordHash -mfaSecret -passwordResetTokenHash')
       .sort({ createdAt: -1 })
-      .limit(200);
-    ok(res, users);
+      .limit(200)
+      .lean();
+
+    const userIds = users.map((u) => u._id);
+    const sessions = await ExamSessionModel.find({
+      organizationId: orgId,
+      candidateId: { $in: userIds },
+    })
+      .populate('examId', 'title')
+      .sort({ updatedAt: -1 })
+      .lean();
+
+    const latestByUser = new Map<string, Record<string, unknown>>();
+    for (const s of sessions) {
+      const cid = s.candidateId.toString();
+      if (!latestByUser.has(cid)) {
+        latestByUser.set(cid, {
+          _id: s._id.toString(),
+          examTitle: (s.examId as unknown as { title?: string })?.title ?? 'Assessment',
+          status: s.status,
+          terminationReason: s.terminationReason,
+          terminatedAt: s.terminatedAt,
+          rescuedAt: s.rescuedAt,
+        });
+      }
+    }
+
+    const enriched = users.map((u) => ({
+      ...u,
+      latestSession: latestByUser.get(u._id.toString()) ?? null,
+    }));
+    ok(res, enriched);
   },
 );
 

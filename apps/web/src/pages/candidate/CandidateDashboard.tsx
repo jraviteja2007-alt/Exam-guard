@@ -84,7 +84,7 @@ export const CandidateDashboard: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const submittedFlag = searchParams.get('submitted') === '1';
-  const rawStep = Number(searchParams.get('step') || 1);
+  const rawStep = Number(searchParams.get('step') || (submittedFlag ? 5 : 1));
   // Step 5 (Support, Help & Feedback) only opens after exam submission
   const maxAllowedStep = submittedFlag ? 5 : 4;
   const initialStep = Math.min(maxAllowedStep, Math.max(1, rawStep));

@@ -30,6 +30,10 @@ export interface IExamSession extends Document {
   onApprovedBreak: boolean;
   breakStartedAt?: Date;
   syncStatus: SyncStatus;
+  terminationReason?: string;
+  terminatedAt?: Date;
+  rescuedAt?: Date;
+  rescuedBy?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -42,10 +46,14 @@ const examSessionSchema = new Schema<IExamSession>(
     deviceId: { type: String, required: true, default: 'web-browser' },
     status: {
       type: String,
-      enum: ['NOT_STARTED', 'CALIBRATING', 'IN_PROGRESS', 'PAUSED', 'SUBMITTED', 'AUTO_SUBMITTED', 'TERMINATED_TECH'],
+      enum: ['NOT_STARTED', 'CALIBRATING', 'IN_PROGRESS', 'PAUSED', 'SUBMITTED', 'AUTO_SUBMITTED', 'TERMINATED', 'TERMINATED_TECH'],
       default: 'NOT_STARTED',
       index: true,
     },
+    terminationReason: { type: String },
+    terminatedAt: { type: Date },
+    rescuedAt: { type: Date },
+    rescuedBy: { type: String },
     lockedPolicyVersion: { type: Number, default: 1 },
     startedAt: { type: Date },
     authorizedEndAt: { type: Date },

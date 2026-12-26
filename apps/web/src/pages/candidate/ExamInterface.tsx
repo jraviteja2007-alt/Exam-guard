@@ -18,7 +18,7 @@ import type {
   Question,
   QuestionPaletteStatus,
 } from '@examguard/types';
-import { DEFAULT_MONITORING_RULES } from '@examguard/config';
+import { DEFAULT_MONITORING_RULES, EVENT_LABELS } from '@examguard/config';
 import {
   BrowserActivityMonitor,
   TemporalEventProcessor,
@@ -77,6 +77,11 @@ export const ExamInterface: React.FC = () => {
   const [codeOutput, setCodeOutput] = useState<string | null>(null);
   const [runningCode, setRunningCode] = useState(false);
   const [cameraOk, setCameraOk] = useState(true);
+  const [candidatePhoto, setCandidatePhoto] = useState<string | null>(null);
+  const [showIdentityBanner, setShowIdentityBanner] = useState(true);
+  const [activeIssue, setActiveIssue] = useState<string | null>(null);
+  const [terminatedReason, setTerminatedReason] = useState<string | null>(null);
+  const [submittedSuccess, setSubmittedSuccess] = useState(false);
   const cameraOkRef = useRef(true);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -90,19 +95,39 @@ export const ExamInterface: React.FC = () => {
 
     Promise.all([
       apiFetch<LoadedExamPayload>(`/exams/${examId}`),
-      apiFetch<{ session: { _id: string; status: string; answers?: Record<string, CandidateAnswer>; lockedPolicyVersion?: number }; remainingSeconds: number }>(
+      apiFetch<{
+        session: {
+          _id: string;
+          status: string;
+          terminationReason?: string;
+          answers?: Record<string, CandidateAnswer>;
+          lockedPolicyVersion?: number;
+        };
+        remainingSeconds: number;
+      }>(
         `/exams/${examId}/session/init`,
         { method: 'POST', body: JSON.stringify({ deviceId: 'web-browser' }) },
       ),
     ])
       .then(([examData, sessionData]) => {
         if (sessionData.session.status === 'SUBMITTED' || sessionData.session.status === 'AUTO_SUBMITTED') {
-          navigate('/candidate', { replace: true });
+          navigate('/candidate?submitted=1&step=5', { replace: true });
+          return;
+        }
+        if (sessionData.session.status === 'TERMINATED') {
+          setExam(examData);
+          setSessionId(sessionData.session._id);
+          setTerminatedReason(
+            sessionData.session.terminationReason ||
+              'Examination was terminated due to a policy violation. Contact your administrator for Exam Rescue.',
+          );
           return;
         }
         setExam(examData);
         setSessionId(sessionData.session._id);
         setRemainingSeconds(sessionData.remainingSeconds);
+        const savedPhoto = sessionStorage.getItem(`examguard_candidate_photo_${sessionData.session._id}`);
+        if (savedPhoto) setCandidatePhoto(savedPhoto);
 
         const localCacheKey = `examguard_answers_${sessionData.session._id}`;
         const cachedRaw = localStorage.getItem(localCacheKey);
@@ -162,7 +187,10 @@ export const ExamInterface: React.FC = () => {
         });
         localStorage.removeItem(`examguard_answers_${sessionId}`);
         streamRef.current?.getTracks().forEach((t) => t.stop());
-        navigate('/candidate?submitted=1&step=5', { replace: true });
+        setSubmittedSuccess(true);
+        window.setTimeout(() => {
+          navigate('/candidate?submitted=1&step=5', { replace: true });
+        }, 1600);
       } catch (err) {
         setCalmWarning(err instanceof Error ? err.message : 'Submission encountered an error; retrying.');
         setSubmitting(false);
@@ -236,12 +264,27 @@ export const ExamInterface: React.FC = () => {
   useEffect(() => {
     if (!sessionId || !exam) return;
 
+    const ISSUE_DISPLAY_NAMES: Record<string, string> = {
+      ...EVENT_LABELS,
+      HEAD_TURN_LEFT: 'Head is Turned Left',
+      HEAD_TURN_RIGHT: 'Head is Turned Right',
+      HEAD_TURN_UP: 'Head is Tilted Upward',
+      HEAD_TURN_DOWN: 'Head is Tilted Downward',
+      MULTIPLE_FACES: 'Multiple Members / Faces Detected',
+      SPEECH_ACTIVITY: 'Multiple Voices / Speech Identified',
+      AUDIO_ANOMALY: 'Background Voice / Audio Anomaly Detected',
+      TAB_SWITCH: 'Tab Switch Detected',
+      PHONE_DETECTED: 'Mobile Phone Detected',
+    };
+
     const persistEvent = async (
       evt: ReturnType<TemporalEventProcessor['recordTransition']> | undefined,
       snapshot?: string,
     ) => {
       if (!evt) return;
-      if (evt.warningIssued) setCalmWarning(evt.warningIssued);
+      const issueLabel = ISSUE_DISPLAY_NAMES[evt.eventType] ?? evt.eventType;
+      setActiveIssue(issueLabel);
+      if (evt.warningIssued) setCalmWarning(`${issueLabel}: ${evt.warningIssued}`);
       try {
         await apiFetch('/monitoring/events', {
           method: 'POST',
@@ -260,6 +303,16 @@ export const ExamInterface: React.FC = () => {
             buildTechnicalQualityBaseline({ cameraAvailable: cameraOkRef.current }),
           );
           void persistEvent(evt);
+          if (eventType === 'TAB_SWITCH') {
+            const reason = 'Tab switch detected during active examination';
+            setActiveIssue('Tab Switch Detected');
+            setTerminatedReason(reason);
+            streamRef.current?.getTracks().forEach((t) => t.stop());
+            void apiFetch(`/sessions/${sessionId}/terminate`, {
+              method: 'POST',
+              body: JSON.stringify({ reason }),
+            }).catch(() => {});
+          }
         },
       },
       { blockClipboard: false, monitorFullscreen: Boolean(exam.monitoringPolicyId?.fullscreenRequired) },
@@ -437,6 +490,40 @@ export const ExamInterface: React.FC = () => {
     return <div className="p-8 text-center text-sm">Preparing secure examination workspace...</div>;
   }
 
+  if (submittedSuccess) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6 dark:bg-slate-950">
+        <Card className="max-w-lg w-full space-y-4 text-center p-8">
+          <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-600" />
+          <h1 className="text-2xl font-bold">Examination Submitted</h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            Your responses for <strong>{exam.title}</strong> have been saved securely. Redirecting to Support, Help & Feedback...
+          </p>
+        </Card>
+      </div>
+    );
+  }
+
+  if (terminatedReason) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-red-50/40 p-6 dark:bg-slate-950">
+        <Card className="max-w-lg w-full space-y-4 border-red-300 p-8 dark:border-red-900">
+          <AlertBanner
+            tone="critical"
+            title="Examination Terminated"
+            message={`Issue Detected: ${terminatedReason}`}
+          />
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            Your examination session has been locked and logged for administrator review. If this occurred due to an unavoidable technical interruption, ask your Exam Administrator or Invigilator to trigger <strong>Exam Rescue</strong> from the Candidates panel.
+          </p>
+          <Button className="w-full" onClick={() => navigate('/candidate', { replace: true })}>
+            Return to Candidate Portal
+          </Button>
+        </Card>
+      </div>
+    );
+  }
+
   const currentAns = answers[currentQuestion._id];
 
   return (
@@ -481,16 +568,57 @@ export const ExamInterface: React.FC = () => {
         </div>
       </header>
 
-      {calmWarning && (
+      {showIdentityBanner && (
+        <div className="px-4 pt-3">
+          <Card className="flex flex-wrap items-center justify-between gap-4 border-blue-200 bg-blue-50/70 p-3 dark:border-blue-900 dark:bg-blue-950/30">
+            <div className="flex items-center gap-3">
+              {candidatePhoto ? (
+                <img
+                  src={candidatePhoto}
+                  alt={user?.fullName ?? 'Candidate'}
+                  className="h-14 w-14 rounded-lg border border-blue-300 object-cover"
+                />
+              ) : (
+                <div className="flex h-14 w-14 items-center justify-center rounded-lg bg-blue-600 text-lg font-bold text-white">
+                  {(user?.fullName ?? 'C').charAt(0)}
+                </div>
+              )}
+              <div className="text-xs sm:text-sm">
+                <div className="flex items-center gap-2">
+                  <strong className="text-slate-900 dark:text-slate-100">{user?.fullName}</strong>
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
+                    Verified Candidate
+                  </span>
+                </div>
+                <p className="text-slate-600 dark:text-slate-400">
+                  ID: {user?.candidateCode ?? 'CAND'} • {user?.email} • {exam.title}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowIdentityBanner(false)}
+              className="text-xs font-medium text-blue-700 underline dark:text-blue-300"
+            >
+              Hide Banner
+            </button>
+          </Card>
+        </div>
+      )}
+
+      {(activeIssue || calmWarning) && (
         <div className="px-4 pt-3">
           <AlertBanner
             tone="warning"
-            title="Monitoring Guidance"
-            message={calmWarning}
+            title={activeIssue ? `Live Monitoring Issue: ${activeIssue}` : 'Monitoring Guidance'}
+            message={calmWarning ?? `Active issue detected: ${activeIssue}`}
             action={
               <button
                 type="button"
-                onClick={() => setCalmWarning(null)}
+                onClick={() => {
+                  setCalmWarning(null);
+                  setActiveIssue(null);
+                }}
                 className="text-xs font-semibold underline"
               >
                 Dismiss

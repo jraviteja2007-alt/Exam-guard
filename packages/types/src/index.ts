@@ -86,6 +86,7 @@ export type SessionStatus =
   | 'PAUSED'
   | 'SUBMITTED'
   | 'AUTO_SUBMITTED'
+  | 'TERMINATED'
   | 'TERMINATED_TECH';
 
 export type SyncStatus = 'PENDING' | 'SYNCED' | 'CONFLICT' | 'FAILED';

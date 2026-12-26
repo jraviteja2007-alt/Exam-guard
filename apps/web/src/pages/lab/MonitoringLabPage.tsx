@@ -276,10 +276,12 @@ export const MonitoringLabPage: React.FC = () => {
           </div>
 
           {telemetry && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
               <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
-                <span className="text-slate-500 block">Faces Visible</span>
-                <strong className="text-sm">{telemetry.faceCount}</strong>
+                <span className="text-slate-500 block">Members / Faces</span>
+                <strong className={`text-sm ${telemetry.faceCount > 1 ? 'text-red-600' : telemetry.faceCount === 1 ? 'text-emerald-600' : 'text-amber-600'}`}>
+                  {telemetry.faceCount} {telemetry.faceCount === 1 ? 'Member' : 'Members'}
+                </strong>
               </div>
               <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
                 <span className="text-slate-500 block">Head Pose (Y/P/R)</span>
@@ -288,16 +290,28 @@ export const MonitoringLabPage: React.FC = () => {
                 </strong>
               </div>
               <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
-                <span className="text-slate-500 block">Lighting & Latency</span>
+                <span className="text-slate-500 block">Gaze Vector (X/Y)</span>
                 <strong className="text-sm">
-                  {telemetry.quality.lighting_status} ({telemetry.latencyMs}ms)
+                  {telemetry.gaze.x.toFixed(2)} / {telemetry.gaze.y.toFixed(2)}
+                </strong>
+              </div>
+              <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
+                <span className="text-slate-500 block">Lighting Quality</span>
+                <strong className="text-sm">
+                  {telemetry.quality.lighting_status} ({Math.round(telemetry.quality.brightness)})
                 </strong>
               </div>
               <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
                 <span className="text-slate-500 block flex items-center gap-1">
-                  <Mic className="h-3 w-3" /> Speech Prob
+                  <Mic className="h-3 w-3" /> Voice / Audio
                 </span>
-                <strong className="text-sm">{Math.round(telemetry.speechProb * 100)}%</strong>
+                <strong className={`text-sm ${telemetry.speechProb >= 0.5 ? 'text-amber-600' : ''}`}>
+                  {Math.round(telemetry.speechProb * 100)}% ({telemetry.speechProb >= 0.5 ? 'Speech' : 'Quiet'})
+                </strong>
+              </div>
+              <div className="rounded-lg border border-slate-200 p-2.5 dark:border-slate-800">
+                <span className="text-slate-500 block">Model & Latency</span>
+                <strong className="text-sm">{telemetry.latencyMs}ms</strong>
               </div>
             </div>
           )}

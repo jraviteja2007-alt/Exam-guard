@@ -481,81 +481,119 @@ export const QuestionBankPage: React.FC = () => {
         </div>
       </div>
 
-      <DataTable
-        columns={[
-          {
-            key: 'select',
-            header: 'Pick',
-            render: (r) => {
-              const checked = selectedQIds.includes(r._id);
-              return (
-                <input
-                  type="checkbox"
-                  aria-label={`Select ${r.title}`}
-                  checked={checked}
-                  onChange={() =>
-                    setSelectedQIds((prev) =>
-                      checked ? prev.filter((id) => id !== r._id) : [...prev, r._id],
-                    )
-                  }
-                />
-              );
-            },
-          },
-          {
-            key: 'title',
-            header: 'Question',
-            render: (r) => (
-              <div>
-                <p className="font-semibold text-slate-900 dark:text-slate-100">{r.title}</p>
-                <p className="text-xs text-slate-500">
-                  Section: {r.sectionName || r.category || 'General'} • {r.subject} • v{r.version}
-                </p>
+      {Object.entries(
+        visibleItems.reduce<Record<string, typeof visibleItems>>((acc, item) => {
+          const sec = item.sectionName || item.category || 'General';
+          if (!acc[sec]) acc[sec] = [];
+          acc[sec].push(item);
+          return acc;
+        }, {}),
+      ).map(([secName, secItems]) => {
+        const secMarks = secItems.reduce((sum, q) => sum + (q.marks || 0), 0);
+        const allSecSelected = secItems.every((q) => selectedQIds.includes(q._id));
+        return (
+          <Card key={secName} className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5 dark:border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  Section: {secName}
+                </h2>
+                <StatusBadge tone="info" label={`${secItems.length} Questions`} />
+                <StatusBadge tone="success" label={`${secMarks} Marks`} />
               </div>
-            ),
-          },
-          { key: 'type', header: 'Type', render: (r) => <StatusBadge tone="info" label={r.type} /> },
-          { key: 'difficulty', header: 'Difficulty', render: (r) => r.difficulty },
-          {
-            key: 'weightage',
-            header: 'Marks / Weightage',
-            render: (r) => {
-              const pct = totalBankMarks > 0 ? Math.round((r.marks / totalBankMarks) * 100) : 0;
-              return (
-                <div className="text-xs">
-                  <span className="font-semibold text-green-700 dark:text-green-400">+{r.marks}</span>
-                  {r.negativeMarks > 0 && (
-                    <span className="ml-1.5 text-red-600">(-{r.negativeMarks})</span>
-                  )}
-                  <span className="block text-slate-500">{pct}% weight</span>
-                </div>
-              );
-            },
-          },
-          {
-            key: 'actions',
-            header: 'Actions',
-            render: (r) => (
-              <div className="flex items-center gap-1">
-                <Button size="sm" variant="ghost" title="Preview" onClick={() => setPreviewQ(r)}>
-                  <Eye className="h-4 w-4" />
-                </Button>
-                <Button size="sm" variant="ghost" title="Edit" onClick={() => openEditModal(r)}>
-                  <Edit3 className="h-4 w-4" />
-                </Button>
-                <Button size="sm" variant="ghost" title="Duplicate" onClick={() => void duplicateQ(r._id)}>
-                  <Copy className="h-4 w-4" />
-                </Button>
-                <Button size="sm" variant="ghost" title="Archive" onClick={() => void archiveQ(r._id)}>
-                  <Trash2 className="h-4 w-4 text-red-600" />
-                </Button>
-              </div>
-            ),
-          },
-        ]}
-        rows={visibleItems}
-        keyExtractor={(r) => r._id}
-      />
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const ids = secItems.map((q) => q._id);
+                  setSelectedQIds((prev) =>
+                    allSecSelected
+                      ? prev.filter((id) => !ids.includes(id))
+                      : Array.from(new Set([...prev, ...ids])),
+                  );
+                }}
+              >
+                {allSecSelected ? 'Deselect Section' : 'Select Section'}
+              </Button>
+            </div>
+            <DataTable
+              columns={[
+                {
+                  key: 'select',
+                  header: 'Pick',
+                  render: (r) => {
+                    const checked = selectedQIds.includes(r._id);
+                    return (
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${r.title}`}
+                        checked={checked}
+                        onChange={() =>
+                          setSelectedQIds((prev) =>
+                            checked ? prev.filter((id) => id !== r._id) : [...prev, r._id],
+                          )
+                        }
+                      />
+                    );
+                  },
+                },
+                {
+                  key: 'title',
+                  header: 'Question',
+                  render: (r) => (
+                    <div>
+                      <p className="font-semibold text-slate-900 dark:text-slate-100">{r.title}</p>
+                      <p className="text-xs text-slate-500">
+                        {r.subject} • v{r.version}
+                      </p>
+                    </div>
+                  ),
+                },
+                { key: 'type', header: 'Type', render: (r) => <StatusBadge tone="info" label={r.type} /> },
+                { key: 'difficulty', header: 'Difficulty', render: (r) => r.difficulty },
+                {
+                  key: 'weightage',
+                  header: 'Marks / Weightage',
+                  render: (r) => {
+                    const pct = totalBankMarks > 0 ? Math.round((r.marks / totalBankMarks) * 100) : 0;
+                    return (
+                      <div className="text-xs">
+                        <span className="font-semibold text-green-700 dark:text-green-400">+{r.marks}</span>
+                        {r.negativeMarks > 0 && (
+                          <span className="ml-1.5 text-red-600">(-{r.negativeMarks})</span>
+                        )}
+                        <span className="block text-slate-500">{pct}% weight</span>
+                      </div>
+                    );
+                  },
+                },
+                {
+                  key: 'actions',
+                  header: 'Actions',
+                  render: (r) => (
+                    <div className="flex items-center gap-1">
+                      <Button size="sm" variant="ghost" title="Preview" onClick={() => setPreviewQ(r)}>
+                        <Eye className="h-4 w-4" />
+                      </Button>
+                      <Button size="sm" variant="ghost" title="Edit" onClick={() => openEditModal(r)}>
+                        <Edit3 className="h-4 w-4" />
+                      </Button>
+                      <Button size="sm" variant="ghost" title="Duplicate" onClick={() => void duplicateQ(r._id)}>
+                        <Copy className="h-4 w-4" />
+                      </Button>
+                      <Button size="sm" variant="ghost" title="Archive" onClick={() => void archiveQ(r._id)}>
+                        <Trash2 className="h-4 w-4 text-red-600" />
+                      </Button>
+                    </div>
+                  ),
+                },
+              ]}
+              rows={secItems}
+              keyExtractor={(r) => r._id}
+            />
+          </Card>
+        );
+      })}
 
       {/* Create / Edit Question Modal */}
       <Dialog
@@ -1116,10 +1154,31 @@ export const UsersAdminPage: React.FC = () => {
   const usersQ = useQuery({
     queryKey: ['users', roleFilter, q],
     queryFn: () =>
-      apiFetch<Array<{ _id: string; fullName: string; email: string; role: string; candidateCode?: string; isActive: boolean }>>(
-        `/users?role=${encodeURIComponent(roleFilter)}&q=${encodeURIComponent(q)}`,
-      ),
+      apiFetch<
+        Array<{
+          _id: string;
+          fullName: string;
+          email: string;
+          role: string;
+          candidateCode?: string;
+          isActive: boolean;
+          latestSession?: {
+            _id: string;
+            examTitle: string;
+            status: string;
+            terminationReason?: string;
+          } | null;
+        }>
+      >(`/users?role=${encodeURIComponent(roleFilter)}&q=${encodeURIComponent(q)}`),
   });
+
+  const rescueSession = async (sessionId: string) => {
+    await apiFetch(`/sessions/${sessionId}/rescue`, {
+      method: 'POST',
+      body: JSON.stringify({ extraMinutes: 10 }),
+    });
+    void qc.invalidateQueries({ queryKey: ['users'] });
+  };
 
   const createUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1159,6 +1218,31 @@ export const UsersAdminPage: React.FC = () => {
           { key: 'role', header: 'Role', render: (r) => <StatusBadge tone="info" label={r.role} /> },
           { key: 'code', header: 'Candidate ID', render: (r) => r.candidateCode ?? '—' },
           {
+            key: 'examStatus',
+            header: 'Exam Session & Termination Reason',
+            render: (r) => {
+              const s = r.latestSession;
+              if (!s) return <span className="text-xs text-slate-400">No session</span>;
+              const isTerminated = s.status === 'TERMINATED' || s.status === 'TERMINATED_TECH';
+              return (
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1.5">
+                    <StatusBadge
+                      tone={isTerminated ? 'critical' : s.status === 'IN_PROGRESS' ? 'warning' : 'success'}
+                      label={s.status}
+                    />
+                    <span className="text-xs text-slate-500">{s.examTitle}</span>
+                  </div>
+                  {s.terminationReason && (
+                    <p className="text-xs font-medium text-red-600 dark:text-red-400">
+                      Reason: {s.terminationReason}
+                    </p>
+                  )}
+                </div>
+              );
+            },
+          },
+          {
             key: 'active',
             header: 'Account',
             render: (r) => (
@@ -1168,11 +1252,22 @@ export const UsersAdminPage: React.FC = () => {
           {
             key: 'actions',
             header: 'Actions',
-            render: (r) => (
-              <Button size="sm" variant="outline" onClick={() => void toggleActive(r._id, r.isActive)}>
-                {r.isActive ? 'Deactivate' : 'Activate'}
-              </Button>
-            ),
+            render: (r) => {
+              const s = r.latestSession;
+              const canRescue = s && (s.status === 'TERMINATED' || s.status === 'TERMINATED_TECH' || s.status === 'PAUSED');
+              return (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {canRescue && (
+                    <Button size="sm" onClick={() => void rescueSession(s._id)}>
+                      Exam Rescue (+10m)
+                    </Button>
+                  )}
+                  <Button size="sm" variant="outline" onClick={() => void toggleActive(r._id, r.isActive)}>
+                    {r.isActive ? 'Deactivate' : 'Activate'}
+                  </Button>
+                </div>
+              );
+            },
           },
         ]}
         rows={usersQ.data ?? []}
@@ -1291,45 +1386,144 @@ export const IncidentsPage: React.FC = () => {
 };
 
 export const EvidenceVaultPage: React.FC = () => {
+  const [search, setSearch] = useState('');
+  const [previewItem, setPreviewItem] = useState<{
+    evidenceId: string;
+    eventId: string;
+    sizeBytes: number;
+    signedUrl: string;
+    createdAt: string;
+    candidateId?: { fullName: string; email?: string };
+  } | null>(null);
+
   const evQ = useQuery({
     queryKey: ['evidence-vault'],
     queryFn: () =>
-      apiFetch<Array<{ evidenceId: string; eventId: string; kind: string; sizeBytes: number; encrypted: boolean; signedUrl: string; createdAt: string; candidateId?: { fullName: string } }>>('/evidence'),
+      apiFetch<Array<{ evidenceId: string; eventId: string; kind: string; sizeBytes: number; encrypted: boolean; signedUrl: string; createdAt: string; candidateId?: { fullName: string; email?: string } }>>('/evidence'),
   });
+
+  const filtered = (evQ.data ?? []).filter((item) => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      item.evidenceId.toLowerCase().includes(q) ||
+      item.eventId.toLowerCase().includes(q) ||
+      (item.candidateId?.fullName ?? '').toLowerCase().includes(q)
+    );
+  });
+
   return (
     <div className="space-y-5">
-      <h1 className="text-2xl font-bold">Encrypted Evidence Vault</h1>
-      <p className="text-sm text-slate-500">
-        Snapshots are encrypted at rest with AES-256-GCM and accessed exclusively via expiring signed URLs.
-      </p>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {(evQ.data ?? []).map((item) => (
-          <Card key={item.evidenceId} className="space-y-2.5">
-            <img
-              src={`${API_BASE_URL.replace('/api/v1', '')}${item.signedUrl}`}
-              alt={`Evidence ${item.evidenceId}`}
-              className="aspect-video w-full rounded-lg bg-slate-950 object-cover"
-            />
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold">{item.candidateId?.fullName ?? 'Candidate'}</span>
-              <StatusBadge tone="success" label="AES-256 Encrypted" />
-            </div>
-            <p className="text-xs text-slate-500">
-              Event: {item.eventId} • {new Date(item.createdAt).toLocaleString()}
-            </p>
-          </Card>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Encrypted Evidence Vault</h1>
+          <p className="text-sm text-slate-500">
+            Snapshots are encrypted at rest with AES-256-GCM and accessed exclusively via expiring signed URLs.
+          </p>
+        </div>
+        <StatusBadge tone="info" label={`${filtered.length} Evidence Items`} />
       </div>
+
+      <SearchInput
+        value={search}
+        onChange={setSearch}
+        placeholder="Filter by candidate name, evidence ID, or event ID..."
+        className="max-w-md"
+      />
+
+      {filtered.length === 0 ? (
+        <Card className="p-8 text-center text-sm text-slate-500">No encrypted evidence snapshots match your filter.</Card>
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {filtered.map((item) => (
+            <Card key={item.evidenceId} className="space-y-2.5">
+              <button
+                type="button"
+                onClick={() => setPreviewItem(item)}
+                className="block w-full overflow-hidden rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <img
+                  src={`${API_BASE_URL.replace('/api/v1', '')}${item.signedUrl}`}
+                  alt={`Evidence ${item.evidenceId}`}
+                  className="aspect-video w-full rounded-lg bg-slate-950 object-cover transition hover:opacity-90"
+                />
+              </button>
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold">{item.candidateId?.fullName ?? 'Candidate'}</span>
+                <StatusBadge tone="success" label="AES-256 Encrypted" />
+              </div>
+              <p className="text-xs text-slate-500">
+                Event: {item.eventId} • {(item.sizeBytes / 1024).toFixed(1)} KB •{' '}
+                {new Date(item.createdAt).toLocaleString()}
+              </p>
+              <Button size="sm" variant="outline" className="w-full" onClick={() => setPreviewItem(item)}>
+                <Eye className="h-3.5 w-3.5" /> Inspect Snapshot
+              </Button>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      <Dialog
+        open={Boolean(previewItem)}
+        onClose={() => setPreviewItem(null)}
+        title={`Evidence Inspection — ${previewItem?.evidenceId ?? ''}`}
+        maxWidthClass="max-w-2xl"
+      >
+        {previewItem && (
+          <div className="space-y-3 text-sm">
+            <img
+              src={`${API_BASE_URL.replace('/api/v1', '')}${previewItem.signedUrl}`}
+              alt={`Evidence ${previewItem.evidenceId}`}
+              className="w-full rounded-lg bg-slate-950 object-contain max-h-96"
+            />
+            <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-200 p-3 text-xs dark:border-slate-800">
+              <div><strong>Candidate:</strong> {previewItem.candidateId?.fullName ?? 'Candidate'}</div>
+              <div><strong>Event ID:</strong> {previewItem.eventId}</div>
+              <div><strong>Captured:</strong> {new Date(previewItem.createdAt).toLocaleString()}</div>
+              <div><strong>Payload Size:</strong> {(previewItem.sizeBytes / 1024).toFixed(1)} KB</div>
+            </div>
+          </div>
+        )}
+      </Dialog>
     </div>
   );
 };
 
 export const ResultsAdminPage: React.FC = () => {
+  const [inspectSessionId, setInspectSessionId] = useState<string | null>(null);
+
   const resultsQ = useQuery({
     queryKey: ['admin-results'],
     queryFn: () =>
-      apiFetch<Array<{ _id: string; obtainedMarks: number; totalMarks: number; percentage: number; passed: boolean; published: boolean; integrityDetermination: string; candidateId?: { fullName: string; candidateCode?: string }; examId?: { title: string } }>>('/results'),
+      apiFetch<Array<{ _id: string; sessionId: string; obtainedMarks: number; totalMarks: number; percentage: number; passed: boolean; published: boolean; integrityDetermination: string; candidateId?: { fullName: string; candidateCode?: string }; examId?: { title: string } }>>('/results'),
   });
+
+  const inspectQ = useQuery({
+    queryKey: ['inspect-result', inspectSessionId],
+    enabled: Boolean(inspectSessionId),
+    queryFn: () =>
+      apiFetch<{
+        sessionId: string;
+        status: string;
+        terminationReason?: string;
+        candidate?: { fullName: string; email: string; candidateCode?: string };
+        exam?: { title: string; subject: string; totalMarks: number };
+        breakdown: Array<{
+          questionId: string;
+          title: string;
+          prompt: string;
+          type: string;
+          section: string;
+          marks: number;
+          negativeMarks: number;
+          candidateResponse: string;
+          correctAnswer: string;
+          isCorrect: boolean | null;
+        }>;
+      }>(`/results/${inspectSessionId}/inspect`),
+  });
+
   return (
     <div className="space-y-5">
       <h1 className="text-2xl font-bold">Examination Results & Determinations</h1>
@@ -1340,10 +1534,67 @@ export const ResultsAdminPage: React.FC = () => {
           { key: 'score', header: 'Score', render: (r) => `${r.obtainedMarks}/${r.totalMarks} (${r.percentage}%)` },
           { key: 'det', header: 'Integrity', render: (r) => <StatusBadge tone={r.integrityDetermination === 'CLEARED' ? 'success' : 'warning'} label={r.integrityDetermination} /> },
           { key: 'pub', header: 'Published', render: (r) => (r.published ? 'Yes' : 'Held') },
+          {
+            key: 'inspect',
+            header: 'Inspect',
+            render: (r) => (
+              <Button size="sm" variant="outline" onClick={() => setInspectSessionId(r.sessionId)}>
+                <Eye className="h-3.5 w-3.5" /> Inspect Answers
+              </Button>
+            ),
+          },
         ]}
         rows={resultsQ.data ?? []}
         keyExtractor={(r) => r._id}
       />
+
+      <Dialog
+        open={Boolean(inspectSessionId)}
+        onClose={() => setInspectSessionId(null)}
+        title={`Answer Inspection — ${inspectQ.data?.candidate?.fullName ?? ''}`}
+        maxWidthClass="max-w-3xl"
+      >
+        {inspectQ.isLoading ? (
+          <p className="text-sm text-slate-500">Loading candidate responses...</p>
+        ) : inspectQ.data ? (
+          <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-900">
+              <span>
+                <strong>Exam:</strong> {inspectQ.data.exam?.title} ({inspectQ.data.exam?.subject})
+              </span>
+              <StatusBadge tone="info" label={`Session: ${inspectQ.data.status}`} />
+            </div>
+            {inspectQ.data.breakdown.map((q, idx) => (
+              <Card key={q.questionId} className="space-y-2 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-blue-600">
+                    Q{idx + 1} • {q.section} • {q.type} (+{q.marks}{q.negativeMarks > 0 ? ` / -${q.negativeMarks}` : ''})
+                  </span>
+                  <StatusBadge
+                    tone={q.isCorrect === true ? 'success' : q.isCorrect === false ? 'critical' : 'neutral'}
+                    label={q.isCorrect === true ? 'Correct' : q.isCorrect === false ? 'Incorrect' : 'Manual Review'}
+                  />
+                </div>
+                <p className="text-sm font-medium">{q.title}</p>
+                <div className="grid gap-2 sm:grid-cols-2 text-xs">
+                  <div className="rounded border border-slate-200 p-2 dark:border-slate-800">
+                    <span className="block text-slate-500">Candidate Selected:</span>
+                    <strong className={q.isCorrect === false ? 'text-red-600' : 'text-slate-900 dark:text-slate-100'}>
+                      {q.candidateResponse}
+                    </strong>
+                  </div>
+                  <div className="rounded border border-emerald-200 bg-emerald-50/50 p-2 dark:border-emerald-900 dark:bg-emerald-950/30">
+                    <span className="block text-emerald-700 dark:text-emerald-400">Correct Answer:</span>
+                    <strong className="text-emerald-900 dark:text-emerald-200">{q.correctAnswer}</strong>
+                  </div>
+                </div>
+              </Card>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-red-600">Unable to load session details.</p>
+        )}
+      </Dialog>
     </div>
   );
 };

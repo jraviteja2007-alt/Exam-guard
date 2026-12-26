@@ -655,3 +655,174 @@ sessionRouter.post('/sync/offline', requireAuth, async (req: Request, res: Respo
 
   ok(res, { deduplicated: false, conflictsResolved, syncRecord }, 201);
 });
+
+// Terminate an active session (e.g. tab switch violation)
+sessionRouter.post('/sessions/:id/terminate', requireAuth, async (req: Request, res: Response) => {
+  const orgId = resolveScopedOrgId(req);
+  const { reason } = req.body as { reason?: string };
+  const session = await ExamSessionModel.findOne({ _id: req.params.id, organizationId: orgId });
+  if (!session) {
+    fail(res, 404, 'SESSION_NOT_FOUND', 'Session not found.');
+    return;
+  }
+  if (req.auth!.role === 'CANDIDATE' && session.candidateId.toString() !== req.auth!.userId) {
+    fail(res, 403, 'FORBIDDEN', 'You cannot terminate another candidate session.');
+    return;
+  }
+  if (session.status === 'SUBMITTED' || session.status === 'AUTO_SUBMITTED') {
+    ok(res, session);
+    return;
+  }
+
+  session.status = 'TERMINATED';
+  session.terminationReason = reason?.trim() || 'Examination terminated due to policy violation (Tab Switch).';
+  session.terminatedAt = new Date();
+  await session.save();
+
+  await AuditLogModel.create({
+    organizationId: orgId,
+    actorId: req.auth!.userId,
+    actorRole: req.auth!.role,
+    action: 'SESSION_TERMINATED',
+    targetType: 'ExamSession',
+    targetId: session._id.toString(),
+    details: { reason: session.terminationReason },
+  });
+
+  ok(res, session);
+});
+
+// Admin / Invigilator Exam Rescue: resume a terminated or paused session
+sessionRouter.post(
+  '/sessions/:id/rescue',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'INVIGILATOR'),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const { extraMinutes = 10 } = (req.body ?? {}) as { extraMinutes?: number };
+    const session = await ExamSessionModel.findOne({ _id: req.params.id, organizationId: orgId });
+    if (!session) {
+      fail(res, 404, 'SESSION_NOT_FOUND', 'Session not found.');
+      return;
+    }
+
+    const addedMs = Math.max(0, Number(extraMinutes) || 0) * 60_000;
+    const baseEnd = session.authorizedEndAt && session.authorizedEndAt.getTime() > Date.now()
+      ? session.authorizedEndAt.getTime()
+      : Date.now() + 15 * 60_000;
+
+    session.status = 'IN_PROGRESS';
+    session.authorizedEndAt = new Date(baseEnd + addedMs);
+    session.extraTimeMinutes = (session.extraTimeMinutes ?? 0) + Math.max(0, Number(extraMinutes) || 0);
+    session.rescuedAt = new Date();
+    session.rescuedBy = req.auth!.userId;
+    await session.save();
+
+    await AuditLogModel.create({
+      organizationId: orgId,
+      actorId: req.auth!.userId,
+      actorRole: req.auth!.role,
+      action: 'SESSION_RESCUED',
+      targetType: 'ExamSession',
+      targetId: session._id.toString(),
+      details: { previousReason: session.terminationReason, extraMinutes },
+    });
+
+    ok(res, session);
+  },
+);
+
+// Detailed Result Inspection: candidate's selected options vs correct answers
+sessionRouter.get(
+  '/results/:sessionId/inspect',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER', 'INVIGILATOR'),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const session = await ExamSessionModel.findOne({ _id: req.params.sessionId, organizationId: orgId })
+      .populate('candidateId', 'fullName email candidateCode')
+      .populate('examId', 'title subject totalMarks questionIds');
+    if (!session) {
+      fail(res, 404, 'SESSION_NOT_FOUND', 'Session not found.');
+      return;
+    }
+
+    const examDoc = session.examId as unknown as {
+      _id: string;
+      title: string;
+      subject: string;
+      totalMarks: number;
+      questionIds: string[];
+    };
+    const questions = await QuestionModel.find({ _id: { $in: examDoc.questionIds } }).lean();
+    const qMap = new Map(questions.map((q) => [q._id.toString(), q]));
+
+    const breakdown = examDoc.questionIds
+      .map((qid) => qMap.get(qid.toString()))
+      .filter(Boolean)
+      .map((q) => {
+        const ans = session.answers.get(q!._id.toString());
+        const optionMap = new Map((q!.options ?? []).map((o) => [o.id, o]));
+        const correctOptionIds = (q!.options ?? []).filter((o) => o.isCorrect).map((o) => o.id);
+        const selectedOptionIds = ans?.selectedOptionIds ?? [];
+
+        let candidateResponseText = 'Not Answered';
+        if (selectedOptionIds.length > 0) {
+          candidateResponseText = selectedOptionIds
+            .map((id) => optionMap.get(id)?.text ?? id)
+            .join(', ');
+        } else if (ans?.numericResponse !== undefined && ans?.numericResponse !== null) {
+          candidateResponseText = String(ans.numericResponse);
+        } else if (ans?.textResponse) {
+          candidateResponseText = ans.textResponse;
+        } else if (ans?.codeResponse?.sourceCode) {
+          candidateResponseText = ans.codeResponse.sourceCode;
+        }
+
+        let correctAnswerText = 'Manual Evaluation';
+        if (correctOptionIds.length > 0) {
+          correctAnswerText = correctOptionIds
+            .map((id) => optionMap.get(id)?.text ?? id)
+            .join(', ');
+        } else if (q!.correctAnswer !== undefined && q!.correctAnswer !== null) {
+          correctAnswerText = Array.isArray(q!.correctAnswer)
+            ? q!.correctAnswer.join(', ')
+            : String(q!.correctAnswer);
+        }
+
+        let isCorrect: boolean | null = null;
+        if (q!.type === 'MCQ' || q!.type === 'TRUE_FALSE' || q!.type === 'IMAGE_BASED') {
+          isCorrect = selectedOptionIds.length === 1 && correctOptionIds.includes(selectedOptionIds[0]);
+        } else if (q!.type === 'MSQ') {
+          const sSet = new Set(selectedOptionIds);
+          const cSet = new Set(correctOptionIds);
+          isCorrect = sSet.size === cSet.size && [...cSet].every((x) => sSet.has(x));
+        } else if (q!.type === 'NUMERICAL' && ans?.numericResponse !== undefined && q!.correctAnswer !== undefined) {
+          const tol = q!.tolerance ?? 0.001;
+          isCorrect = Math.abs(Number(ans.numericResponse) - Number(q!.correctAnswer)) <= tol;
+        }
+
+        return {
+          questionId: q!._id.toString(),
+          title: q!.title,
+          prompt: q!.prompt,
+          type: q!.type,
+          section: q!.sectionName ?? q!.category ?? 'General',
+          marks: q!.marks,
+          negativeMarks: q!.negativeMarks ?? 0,
+          candidateResponse: candidateResponseText,
+          correctAnswer: correctAnswerText,
+          isCorrect,
+        };
+      });
+
+    ok(res, {
+      sessionId: session._id.toString(),
+      status: session.status,
+      terminationReason: session.terminationReason,
+      candidate: session.candidateId,
+      exam: { title: examDoc.title, subject: examDoc.subject, totalMarks: examDoc.totalMarks },
+      breakdown,
+    });
+  },
+);
