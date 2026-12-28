@@ -1073,21 +1073,21 @@ export const ExamsAdminPage: React.FC = () => {
             key: 'actions',
             header: 'Actions',
             render: (r) => (
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="outline" onClick={() => openAssignModal(r)}>
+              <div className="flex flex-nowrap items-center gap-2 whitespace-nowrap">
+                <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => openAssignModal(r)}>
                   <Users className="h-3.5 w-3.5" /> Assign Candidates
                 </Button>
                 {r.status !== 'ACTIVE' && (
-                  <Button size="sm" variant="outline" onClick={() => void togglePublish(r._id, 'ACTIVE')}>
+                  <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => void togglePublish(r._id, 'ACTIVE')}>
                     Activate
                   </Button>
                 )}
                 {r.status === 'ACTIVE' && (
-                  <Button size="sm" variant="outline" onClick={() => void togglePublish(r._id, 'COMPLETED')}>
+                  <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => void togglePublish(r._id, 'COMPLETED')}>
                     Complete
                   </Button>
                 )}
-                <Button size="sm" variant="danger" onClick={() => void deleteExam(r._id, r.title)}>
+                <Button size="sm" variant="danger" className="whitespace-nowrap" onClick={() => void deleteExam(r._id, r.title)}>
                   <Trash2 className="h-3.5 w-3.5" /> Delete
                 </Button>
               </div>
