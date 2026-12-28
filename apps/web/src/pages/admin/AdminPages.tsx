@@ -1236,8 +1236,12 @@ export const ExamsAdminPage: React.FC = () => {
           { key: 'duration', header: 'Duration', render: (r) => `${r.durationMinutes} min` },
           {
             key: 'cands',
-            header: 'Candidates',
-            render: (r) => <span>{r.assignedCandidateIds?.length ?? 0} assigned</span>,
+            header: 'Assigned Group',
+            render: (r) => (
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                {r.targetYear && r.targetYear !== 'ALL' ? `All ${r.targetYear} Students` : 'All Years Students'}
+              </span>
+            ),
           },
           {
             key: 'status',
@@ -1251,9 +1255,6 @@ export const ExamsAdminPage: React.FC = () => {
             header: 'Actions',
             render: (r) => (
               <div className="flex flex-nowrap items-center gap-2 whitespace-nowrap">
-                <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => openAssignModal(r)}>
-                  <Users className="h-3.5 w-3.5" /> Assign Candidates
-                </Button>
                 {r.status !== 'ACTIVE' && (
                   <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => void togglePublish(r._id, 'ACTIVE')}>
                     Activate
