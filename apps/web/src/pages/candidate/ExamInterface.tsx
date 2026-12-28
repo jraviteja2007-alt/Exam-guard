@@ -19,7 +19,7 @@ import type {
   QuestionPaletteStatus,
 } from '@examguard/types';
 import { DEFAULT_MONITORING_RULES, EVENT_LABELS } from '@examguard/config';
-import { analyzeCanvasInBrowser } from '../../lib/browserFaceProctor';
+import { analyzeCanvasInBrowser, warmupBrowserFaceProctor } from '../../lib/browserFaceProctor';
 import {
   BrowserActivityMonitor,
   TemporalEventProcessor,
@@ -219,6 +219,7 @@ export const ExamInterface: React.FC = () => {
   );
 
   useEffect(() => {
+    warmupBrowserFaceProctor();
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
@@ -436,162 +437,36 @@ export const ExamInterface: React.FC = () => {
         void persistEvent(evt);
       });
 
+    let aiBusy = false;
+    let frameTick = 0;
+
     const aiInterval = window.setInterval(async () => {
-      if (!videoRef.current || !canvasRef.current || !streamRef.current) return;
+      if (aiBusy || !videoRef.current || !canvasRef.current || !streamRef.current) return;
       if (videoRef.current.readyState < 2 || videoRef.current.videoWidth === 0) return;
-      const canvas = canvasRef.current;
-      canvas.width = 480;
-      canvas.height = 360;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
-      const frameBase64 = canvas.toDataURL('image/jpeg', 0.72);
-      setCandidatePhoto((prev) => prev ?? frameBase64);
-
-      const observations: Array<{
-        eventType: CandidateAnswer['paletteStatus'] & never;
-        confidence: number;
-        observedAtMs: number;
-        technicalQuality: ReturnType<typeof buildTechnicalQualityBaseline>;
-      }> = [];
-
-      let usedBrowserAi = false;
+      aiBusy = true;
+      frameTick += 1;
       try {
-        const localRes = await analyzeCanvasInBrowser(
-          canvas,
-          Boolean(user?.accommodations?.gazeAccommodation),
-        );
-        if (localRes) {
-          usedBrowserAi = true;
-          const quality = buildTechnicalQualityBaseline();
-          for (const o of localRes.observations) {
-            observations.push({
-              eventType: o.eventType as CandidateAnswer['paletteStatus'] & never,
-              confidence: o.confidence,
-              observedAtMs: Date.now(),
-              technicalQuality: quality,
-            });
-            const immediateLabel = ISSUE_DISPLAY_NAMES[o.eventType] ?? o.eventType;
-            setActiveIssue(immediateLabel);
-            setCalmWarning(`${immediateLabel} detected — please follow examination rules.`);
-            if (o.eventType === 'MULTIPLE_FACES') {
-              await persistEvent(
-                processorRef.current?.recordTransition('MULTIPLE_FACES', quality) ?? undefined,
-                frameBase64,
-              );
-              terminateForViolation('Multiple Members / Faces Detected — Policy rule violated during active examination');
-              return;
-            }
-          }
-        }
-      } catch {
-        // fall through to API proxy if needed
-      }
+        const canvas = canvasRef.current;
+        canvas.width = 320;
+        canvas.height = 240;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
 
-      try {
-        const data = await apiFetch<{
-          face_count?: number;
-          head_pose?: { yaw: number; pitch: number; roll: number };
-          quality: { brightness: number; blur_score: number; is_technical_failure: boolean; failure_reason?: string };
-          latency_ms: number;
-          observations?: Array<{ event_type: CandidateAnswer['paletteStatus'] & never; confidence: number }>;
-        }>('/proctoring/analyze/frame', {
-          method: 'POST',
-          body: JSON.stringify({
-            session_id: sessionId,
-            frame_base64: frameBase64,
-            gaze_accommodation: Boolean(user?.accommodations?.gazeAccommodation),
-          }),
-        });
+        const observations: Array<{
+          eventType: CandidateAnswer['paletteStatus'] & never;
+          confidence: number;
+          observedAtMs: number;
+          technicalQuality: ReturnType<typeof buildTechnicalQualityBaseline>;
+        }> = [];
 
-        const quality = buildTechnicalQualityBaseline({
-          frameBrightness: data.quality.brightness,
-          blurScore: data.quality.blur_score,
-          modelLatencyMs: data.latency_ms,
-          isTechnicalFailure: data.quality.is_technical_failure,
-          failureReason: data.quality.failure_reason,
-        });
-
-        for (const o of data.observations ?? []) {
-          observations.push({
-            eventType: o.event_type,
-            confidence: o.confidence,
-            observedAtMs: Date.now(),
-            technicalQuality: quality,
-          });
-          // Show immediate live issue banner for observed rule violations
-          const immediateLabel = ISSUE_DISPLAY_NAMES[o.event_type] ?? o.event_type;
-          setActiveIssue(immediateLabel);
-          setCalmWarning(`${immediateLabel} detected — please follow examination rules.`);
-          if (o.event_type === 'MULTIPLE_FACES' || o.event_type === 'PHONE_DETECTED') {
-            terminateForViolation(`${immediateLabel} — Policy rule violated during active examination`);
-            return;
-          }
-        }
-
-        if ((data.face_count ?? 1) > 1) {
-          terminateForViolation('Multiple Members / Faces Detected — Policy rule violated during active examination');
-          return;
-        }
-        if (data.face_count === 0 && !data.quality.is_technical_failure) {
-          setActiveIssue('No Face Visible');
-          setCalmWarning('No face detected in camera frame — please stay centered in front of the webcam.');
-        }
-        if (data.head_pose && (Math.abs(data.head_pose.yaw) >= 20 || Math.abs(data.head_pose.pitch) >= 20)) {
-          const dir = data.head_pose.yaw <= -20 ? 'Head is Turned Left' : data.head_pose.yaw >= 20 ? 'Head is Turned Right' : 'Head Pose Deviation';
-          setActiveIssue(dir);
-          setCalmWarning(`${dir} — please keep your face centered toward the screen.`);
-        }
-      } catch {
-        // If Python AI Engine is unreachable and MediaPipe WASM already ran, browser AI handled face & head pose!
-        if (!usedBrowserAi) {
-          const winAny = window as unknown as { FaceDetector?: new () => { detect: (img: HTMLCanvasElement) => Promise<unknown[]> } };
-          if (winAny.FaceDetector) {
-            try {
-              const fd = new winAny.FaceDetector();
-              const faces = await fd.detect(canvas);
-              if (faces.length > 1) {
-                terminateForViolation('Multiple Members / Faces Detected — Policy rule violated during active examination');
-                return;
-              }
-            } catch {
-              // ignore
-            }
-          }
-        }
-      }
-
-      // Audio / Voice Activity Detection (AI Engine + local RMS fallback)
-      if (analyser) {
-        const pcm = new Float32Array(analyser.fftSize);
-        analyser.getFloatTimeDomainData(pcm);
-        let sumSq = 0;
-        for (let i = 0; i < pcm.length; i++) sumSq += pcm[i] * pcm[i];
-        const rms = Math.sqrt(sumSq / pcm.length);
-
-        try {
-          const aData = await apiFetch<{
-            speech_probability?: number;
-            observations?: Array<{ event_type: CandidateAnswer['paletteStatus'] & never; confidence: number }>;
-          }>('/proctoring/analyze/audio', {
-            method: 'POST',
-            body: JSON.stringify({
-              session_id: sessionId,
-              pcm_float32: Array.from(pcm.slice(0, 1600)),
-              sample_rate: audioCtx?.sampleRate ?? 16000,
-            }),
-          });
-          for (const o of aData.observations ?? []) {
-            observations.push({
-              eventType: o.event_type,
-              confidence: o.confidence,
-              observedAtMs: Date.now(),
-              technicalQuality: buildTechnicalQualityBaseline(),
-            });
-            setActiveIssue('Multiple Voices / Speech Identified');
-            setCalmWarning('Speech or background voice detected — maintain silence during the exam.');
-          }
-        } catch {
+        // 1. Instant local Audio RMS check (<1ms, zero network wait)
+        if (analyser) {
+          const pcm = new Float32Array(analyser.fftSize);
+          analyser.getFloatTimeDomainData(pcm);
+          let sumSq = 0;
+          for (let i = 0; i < pcm.length; i++) sumSq += pcm[i] * pcm[i];
+          const rms = Math.sqrt(sumSq / pcm.length);
           if (rms > 0.045) {
             observations.push({
               eventType: 'SPEECH_ACTIVITY' as CandidateAnswer['paletteStatus'] & never,
@@ -603,15 +478,89 @@ export const ExamInterface: React.FC = () => {
             setCalmWarning('Speech or background voice detected — maintain silence during the exam.');
           }
         }
-      }
 
-      if (observations.length > 0) {
-        const confirmed = processorRef.current?.ingestObservations(observations, Date.now());
-        for (const evt of confirmed?.confirmedEvents ?? []) {
-          await persistEvent(evt, frameBase64);
+        // 2. Instant in-browser MediaPipe FaceLandmarker + Head Pose + Gaze (~15-30ms)
+        let usedBrowserAi = false;
+        let frameBase64: string | undefined;
+        const ensureFrameBase64 = () => {
+          if (!frameBase64) frameBase64 = canvas.toDataURL('image/jpeg', 0.68);
+          return frameBase64;
+        };
+
+        try {
+          const localRes = await analyzeCanvasInBrowser(
+            canvas,
+            Boolean(user?.accommodations?.gazeAccommodation),
+          );
+          if (localRes) {
+            usedBrowserAi = true;
+            setCandidatePhoto((prev) => prev ?? ensureFrameBase64());
+            const quality = buildTechnicalQualityBaseline();
+            for (const o of localRes.observations) {
+              observations.push({
+                eventType: o.eventType as CandidateAnswer['paletteStatus'] & never,
+                confidence: o.confidence,
+                observedAtMs: Date.now(),
+                technicalQuality: quality,
+              });
+              const immediateLabel = ISSUE_DISPLAY_NAMES[o.eventType] ?? o.eventType;
+              setActiveIssue(immediateLabel);
+              setCalmWarning(`${immediateLabel} detected — please follow examination rules.`);
+              if (o.eventType === 'MULTIPLE_FACES') {
+                await persistEvent(
+                  processorRef.current?.recordTransition('MULTIPLE_FACES', quality) ?? undefined,
+                  ensureFrameBase64(),
+                );
+                terminateForViolation('Multiple Members / Faces Detected — Policy rule violated during active examination');
+                return;
+              }
+            }
+          }
+        } catch {
+          // fall through to API proxy if needed
         }
+
+        // 3. Only call backend AI proxy if browser MediaPipe failed OR every 10th tick (~4s) for phone object detection
+        if (!usedBrowserAi || frameTick % 10 === 0) {
+          void apiFetch<{
+            face_count?: number;
+            head_pose?: { yaw: number; pitch: number; roll: number };
+            quality: { brightness: number; blur_score: number; is_technical_failure: boolean; failure_reason?: string };
+            latency_ms: number;
+            observations?: Array<{ event_type: CandidateAnswer['paletteStatus'] & never; confidence: number }>;
+          }>('/proctoring/analyze/frame', {
+            method: 'POST',
+            body: JSON.stringify({
+              session_id: sessionId,
+              frame_base64: ensureFrameBase64(),
+              gaze_accommodation: Boolean(user?.accommodations?.gazeAccommodation),
+            }),
+          })
+            .then((data) => {
+              for (const o of data.observations ?? []) {
+                const immediateLabel = ISSUE_DISPLAY_NAMES[o.event_type] ?? o.event_type;
+                setActiveIssue(immediateLabel);
+                setCalmWarning(`${immediateLabel} detected — please follow examination rules.`);
+                if (o.event_type === 'MULTIPLE_FACES' || o.event_type === 'PHONE_DETECTED') {
+                  terminateForViolation(`${immediateLabel} — Policy rule violated during active examination`);
+                }
+              }
+            })
+            .catch(() => {
+              // Non-blocking: local MediaPipe + Audio already handled real-time warnings
+            });
+        }
+
+        if (observations.length > 0) {
+          const confirmed = processorRef.current?.ingestObservations(observations, Date.now());
+          for (const evt of confirmed?.confirmedEvents ?? []) {
+            await persistEvent(evt, ensureFrameBase64());
+          }
+        }
+      } finally {
+        aiBusy = false;
       }
-    }, 900);
+    }, 400);
 
     return () => {
       cancelled = true;

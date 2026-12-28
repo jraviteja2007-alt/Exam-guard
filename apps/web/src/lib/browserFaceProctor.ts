@@ -15,6 +15,10 @@ export function getBrowserAiStatus(): { ready: boolean; error: string | null } {
   return { ready: landmarkerPromise !== null && lastLandmarkerError === null, error: lastLandmarkerError };
 }
 
+export function warmupBrowserFaceProctor(): void {
+  void getFaceLandmarker();
+}
+
 async function getFaceLandmarker(): Promise<FaceLandmarker | null> {
   if (!landmarkerPromise) {
     landmarkerPromise = (async () => {
