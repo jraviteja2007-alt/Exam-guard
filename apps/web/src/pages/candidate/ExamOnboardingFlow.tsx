@@ -68,6 +68,11 @@ export const ExamOnboardingFlow: React.FC = () => {
 
   const [candidateCodeInput, setCandidateCodeInput] = useState(user?.candidateCode ?? '');
   const [identityMethod, setIdentityMethod] = useState<'ID_CODE' | 'MANUAL' | 'ACCOMMODATED'>('ID_CODE');
+  const [detailName, setDetailName] = useState(user?.fullName ?? '');
+  const [detailRoll, setDetailRoll] = useState(user?.candidateCode ?? '');
+  const [detailYear, setDetailYear] = useState('1st Year');
+  const [detailCollege, setDetailCollege] = useState('');
+  const [detailsSaved, setDetailsSaved] = useState(false);
   const [practiceAnswer, setPracticeAnswer] = useState('');
 
   useEffect(() => {
@@ -365,12 +370,104 @@ export const ExamOnboardingFlow: React.FC = () => {
         <Card className="space-y-5">
           <div className="flex items-center gap-2 font-semibold">
             <Sliders className="h-5 w-5 text-blue-600" />
-            <span>Pre-Examination Camera & Lighting Calibration</span>
+            <span>Candidate Details & Pre-Examination Camera Calibration</span>
           </div>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            Look straight at your screen in a well-lit area so ExamGuard AI can record your neutral
-            head position baseline.
-          </p>
+
+          {!detailsSaved ? (
+            <form
+              className="space-y-4 rounded-xl border border-blue-200 bg-blue-50/50 p-4 dark:border-blue-900 dark:bg-blue-950/20"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!initData) return;
+                setError(null);
+                try {
+                  await apiFetch(`/sessions/${initData.session._id}/candidate-details`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      fullName: detailName,
+                      rollNumber: detailRoll,
+                      academicYear: detailYear,
+                      collegeName: detailCollege,
+                    }),
+                  });
+                  try {
+                    sessionStorage.setItem(
+                      `examguard_candidate_details_${initData.session._id}`,
+                      JSON.stringify({
+                        fullName: detailName,
+                        rollNumber: detailRoll,
+                        academicYear: detailYear,
+                        collegeName: detailCollege,
+                      }),
+                    );
+                  } catch {
+                    // ignore storage error
+                  }
+                  setDetailsSaved(true);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Please fill all candidate details.');
+                }
+              }}
+            >
+              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Fill Candidate Academic Details Before Capturing Your Photo
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Input
+                  label="Full Name"
+                  required
+                  value={detailName}
+                  onChange={(e) => setDetailName(e.target.value)}
+                  placeholder="Enter your full name"
+                />
+                <Input
+                  label="Roll Number"
+                  required
+                  value={detailRoll}
+                  onChange={(e) => setDetailRoll(e.target.value)}
+                  placeholder="e.g. 24HU1A42A4"
+                />
+                <div className="space-y-1">
+                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
+                    Academic Year
+                  </label>
+                  <select
+                    required
+                    value={detailYear}
+                    onChange={(e) => setDetailYear(e.target.value)}
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    <option value="1st Year">1st Year</option>
+                    <option value="2nd Year">2nd Year</option>
+                    <option value="3rd Year">3rd Year</option>
+                    <option value="4th Year">4th Year</option>
+                  </select>
+                </div>
+                <Input
+                  label="College Name"
+                  required
+                  value={detailCollege}
+                  onChange={(e) => setDetailCollege(e.target.value)}
+                  placeholder="Enter your college name"
+                />
+              </div>
+              <div className="flex justify-between pt-2">
+                <Button type="button" variant="outline" onClick={() => setStep(2)}>
+                  Back
+                </Button>
+                <Button type="submit">Save Details & Continue to Camera Capture</Button>
+              </div>
+            </form>
+          ) : (
+            <>
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">
+                <strong>{detailName}</strong> • Roll No: <strong>{detailRoll}</strong> •{' '}
+                <strong>{detailYear}</strong> • {detailCollege}
+              </div>
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                Look straight at your screen in a well-lit area so ExamGuard AI can record your neutral
+                head position baseline.
+              </p>
 
           <div className="grid gap-4 md:grid-cols-2 items-center">
             <div className="overflow-hidden rounded-lg bg-slate-950 aspect-video">
@@ -425,6 +522,8 @@ export const ExamOnboardingFlow: React.FC = () => {
               Continue to Identity Verification
             </Button>
           </div>
+            </>
+          )}
         </Card>
       )}
 

@@ -79,6 +79,12 @@ export const ExamInterface: React.FC = () => {
   const [runningCode, setRunningCode] = useState(false);
   const [cameraOk, setCameraOk] = useState(true);
   const [candidatePhoto, setCandidatePhoto] = useState<string | null>(null);
+  const [candidateDetails, setCandidateDetails] = useState<{
+    fullName?: string;
+    rollNumber?: string;
+    academicYear?: string;
+    collegeName?: string;
+  } | null>(null);
   const [showIdentityBanner, setShowIdentityBanner] = useState(true);
   const [preStartSeconds, setPreStartSeconds] = useState<number>(30);
   const [activeIssue, setActiveIssue] = useState<string | null>(null);
@@ -130,6 +136,14 @@ export const ExamInterface: React.FC = () => {
         setRemainingSeconds(sessionData.remainingSeconds);
         const savedPhoto = sessionStorage.getItem(`examguard_candidate_photo_${sessionData.session._id}`);
         if (savedPhoto) setCandidatePhoto(savedPhoto);
+        const savedDetails = sessionStorage.getItem(`examguard_candidate_details_${sessionData.session._id}`);
+        if (savedDetails) {
+          try {
+            setCandidateDetails(JSON.parse(savedDetails));
+          } catch {
+            // ignore
+          }
+        }
 
         const localCacheKey = `examguard_answers_${sessionData.session._id}`;
         const cachedRaw = localStorage.getItem(localCacheKey);
@@ -751,12 +765,16 @@ export const ExamInterface: React.FC = () => {
               </div>
             )}
             <div className="space-y-1 text-sm">
-              <p className="font-bold text-slate-900 dark:text-slate-100">{user?.fullName}</p>
-              <p className="text-slate-600 dark:text-slate-400">
-                Candidate ID: <strong>{user?.candidateCode ?? 'CAND'}</strong> • {user?.email}
+              <p className="font-bold text-slate-900 dark:text-slate-100">
+                {candidateDetails?.fullName || user?.fullName}
               </p>
               <p className="text-slate-600 dark:text-slate-400">
-                Duration: <strong>{exam.durationMinutes} mins</strong> • Questions: <strong>{exam.questionIds.length}</strong>
+                Roll No: <strong>{candidateDetails?.rollNumber || user?.candidateCode || 'CAND'}</strong>
+                {candidateDetails?.academicYear ? ` • ${candidateDetails.academicYear}` : ''}
+                {candidateDetails?.collegeName ? ` • ${candidateDetails.collegeName}` : ''}
+              </p>
+              <p className="text-slate-600 dark:text-slate-400">
+                {user?.email} • Duration: <strong>{exam.durationMinutes} mins</strong> • Questions: <strong>{exam.questionIds.length}</strong>
               </p>
             </div>
           </div>

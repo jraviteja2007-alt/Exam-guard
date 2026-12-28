@@ -134,6 +134,7 @@ export const QuestionBankPage: React.FC = () => {
   const [type, setType] = useState('MCQ');
   const [prompt, setPrompt] = useState('');
   const [marks, setMarks] = useState(4);
+  const [assignTargetYear, setAssignTargetYear] = useState('ALL');
   const [negativeMarks, setNegativeMarks] = useState(1);
   const [explanation, setExplanation] = useState('');
   const [tagsText, setTagsText] = useState('');
@@ -352,6 +353,7 @@ export const QuestionBankPage: React.FC = () => {
         totalMarks,
         passingMarks: Math.floor(totalMarks * 0.4),
         monitoringPolicyId: policyId,
+        targetYear: assignTargetYear,
         questionIds: targetQuestions.map((q) => q._id),
         assignedCandidateIds: assignCandidateIds,
       }),
@@ -501,20 +503,34 @@ export const QuestionBankPage: React.FC = () => {
                 <StatusBadge tone="info" label={`${secItems.length} Questions`} />
                 <StatusBadge tone="success" label={`${secMarks} Marks`} />
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  const ids = secItems.map((q) => q._id);
-                  setSelectedQIds((prev) =>
-                    allSecSelected
-                      ? prev.filter((id) => !ids.includes(id))
-                      : Array.from(new Set([...prev, ...ids])),
-                  );
-                }}
-              >
-                {allSecSelected ? 'Deselect Section' : 'Select Section'}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const ids = secItems.map((q) => q._id);
+                    setSelectedQIds((prev) =>
+                      allSecSelected
+                        ? prev.filter((id) => !ids.includes(id))
+                        : Array.from(new Set([...prev, ...ids])),
+                    );
+                  }}
+                >
+                  {allSecSelected ? 'Deselect Section' : 'Select Section'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={async () => {
+                    if (!window.confirm(`Delete all ${secItems.length} questions in "${secName}"?`)) return;
+                    await apiFetch(`/questions/section/${encodeURIComponent(secName)}`, { method: 'DELETE' });
+                    setFeedback(`Deleted question set "${secName}".`);
+                    void qc.invalidateQueries({ queryKey: ['questions'] });
+                  }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Delete Set
+                </Button>
+              </div>
             </div>
             <DataTable
               columns={[
@@ -844,6 +860,18 @@ export const QuestionBankPage: React.FC = () => {
             value={assignDuration}
             onChange={(e) => setAssignDuration(Number(e.target.value))}
           />
+          <Select
+            label="Target Academic Year"
+            value={assignTargetYear}
+            onChange={(e) => setAssignTargetYear(e.target.value)}
+            options={[
+              { value: 'ALL', label: 'All Years' },
+              { value: '1st Year', label: '1st Year' },
+              { value: '2nd Year', label: '2nd Year' },
+              { value: '3rd Year', label: '3rd Year' },
+              { value: '4th Year', label: '4th Year' },
+            ]}
+          />
 
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs">
@@ -906,6 +934,7 @@ interface AdminExamRow {
   _id: string;
   title: string;
   subject: string;
+  targetYear?: string;
   mode: string;
   status: string;
   durationMinutes: number;
@@ -983,6 +1012,13 @@ export const ExamsAdminPage: React.FC = () => {
     void qc.invalidateQueries({ queryKey: ['admin-exams'] });
   };
 
+  const deleteExam = async (id: string, examTitle: string) => {
+    if (!window.confirm(`Delete examination "${examTitle}" permanently?`)) return;
+    await apiFetch(`/exams/${id}`, { method: 'DELETE' });
+    setExamMsg(`Deleted examination "${examTitle}".`);
+    void qc.invalidateQueries({ queryKey: ['admin-exams'] });
+  };
+
   const openAssignModal = (exam: AdminExamRow) => {
     setAssignExam(exam);
     setSelectedCandidates(exam.assignedCandidateIds ?? []);
@@ -1014,6 +1050,11 @@ export const ExamsAdminPage: React.FC = () => {
         columns={[
           { key: 'title', header: 'Examination', render: (r) => <span className="font-medium">{r.title}</span> },
           { key: 'subject', header: 'Subject', render: (r) => r.subject },
+          {
+            key: 'year',
+            header: 'Year',
+            render: (r) => <StatusBadge tone="info" label={r.targetYear && r.targetYear !== 'ALL' ? r.targetYear : 'All Years'} />,
+          },
           { key: 'mode', header: 'Mode', render: (r) => r.mode },
           { key: 'duration', header: 'Duration', render: (r) => `${r.durationMinutes} min` },
           {
@@ -1046,6 +1087,9 @@ export const ExamsAdminPage: React.FC = () => {
                     Complete
                   </Button>
                 )}
+                <Button size="sm" variant="danger" onClick={() => void deleteExam(r._id, r.title)}>
+                  <Trash2 className="h-3.5 w-3.5" /> Delete
+                </Button>
               </div>
             ),
           },

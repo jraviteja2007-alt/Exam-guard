@@ -767,6 +767,46 @@ sessionRouter.post(
   },
 );
 
+// Save Candidate Academic Details (Name, Roll Number, Year, College Name) before calibration/camera capture
+sessionRouter.post('/sessions/:id/candidate-details', requireAuth, async (req: Request, res: Response) => {
+  const orgId = resolveScopedOrgId(req);
+  const { fullName, rollNumber, academicYear, collegeName } = req.body as {
+    fullName?: string;
+    rollNumber?: string;
+    academicYear?: string;
+    collegeName?: string;
+  };
+  if (!fullName?.trim() || !rollNumber?.trim() || !academicYear?.trim() || !collegeName?.trim()) {
+    fail(res, 400, 'VALIDATION_ERROR', 'Full Name, Roll Number, Year, and College Name are required.');
+    return;
+  }
+
+  const session = await ExamSessionModel.findOne({ _id: req.params.id, organizationId: orgId });
+  if (!session) {
+    fail(res, 404, 'SESSION_NOT_FOUND', 'Session not found.');
+    return;
+  }
+  if (req.auth!.role === 'CANDIDATE' && session.candidateId.toString() !== req.auth!.userId) {
+    fail(res, 403, 'FORBIDDEN', 'Forbidden.');
+    return;
+  }
+
+  const updatedUser = await UserModel.findByIdAndUpdate(
+    session.candidateId,
+    {
+      $set: {
+        fullName: fullName.trim(),
+        rollNumber: rollNumber.trim(),
+        academicYear: academicYear.trim(),
+        collegeName: collegeName.trim(),
+      },
+    },
+    { new: true },
+  ).select('fullName rollNumber academicYear collegeName candidateCode email');
+
+  ok(res, { saved: true, candidate: updatedUser });
+});
+
 // Detailed Result Inspection: candidate's selected options vs correct answers
 sessionRouter.get(
   '/results/:sessionId/inspect',

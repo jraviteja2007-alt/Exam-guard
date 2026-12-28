@@ -6,6 +6,7 @@ export interface IExam extends Document {
   title: string;
   description: string;
   subject: string;
+  targetYear: string;
   mode: ExamMode;
   status: ExamStatus;
   durationMinutes: number;
@@ -44,6 +45,7 @@ const examSchema = new Schema<IExam>(
     title: { type: String, required: true, trim: true },
     description: { type: String, default: '' },
     subject: { type: String, required: true, trim: true },
+    targetYear: { type: String, default: 'ALL', trim: true },
     mode: {
       type: String,
       enum: ['ONLINE', 'OFFLINE', 'HYBRID', 'REMOTE', 'CENTRE'],

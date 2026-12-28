@@ -8,6 +8,9 @@ export interface IUser extends Document {
   fullName: string;
   role: UserRole;
   candidateCode?: string;
+  rollNumber?: string;
+  academicYear?: string;
+  collegeName?: string;
   department?: string;
   mfaEnabled: boolean;
   mfaSecret?: string;
@@ -41,6 +44,9 @@ const userSchema = new Schema<IUser>(
       index: true,
     },
     candidateCode: { type: String, trim: true },
+    rollNumber: { type: String, trim: true },
+    academicYear: { type: String, trim: true },
+    collegeName: { type: String, trim: true },
     department: { type: String, trim: true },
     mfaEnabled: { type: Boolean, default: false },
     mfaSecret: { type: String },

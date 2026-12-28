@@ -288,6 +288,7 @@ const createExamSchema = z.object({
     })
     .optional(),
   publishResultsImmediately: z.boolean().default(false),
+  targetYear: z.string().default('ALL'),
   questionIds: z.array(z.string()).default([]),
   assignedCandidateIds: z.array(z.string()).default([]),
   assignedInvigilatorIds: z.array(z.string()).default([]),
@@ -300,6 +301,14 @@ examRouter.get('/exams', requireAuth, async (req: Request, res: Response) => {
   if (req.auth!.role === 'CANDIDATE') {
     filter.assignedCandidateIds = req.auth!.userId;
     filter.status = { $in: ['PUBLISHED', 'ACTIVE', 'COMPLETED'] };
+    const candUser = await (await import('../models/User.js')).UserModel.findById(req.auth!.userId).select('academicYear').lean();
+    if (candUser?.academicYear) {
+      filter.$or = [
+        { targetYear: 'ALL' },
+        { targetYear: candUser.academicYear },
+        { targetYear: { $exists: false } },
+      ];
+    }
   } else if (req.auth!.role === 'INVIGILATOR') {
     filter.$or = [
       { assignedInvigilatorIds: req.auth!.userId },
@@ -416,6 +425,49 @@ examRouter.patch(
   },
 );
 
+examRouter.delete(
+  '/exams/:id',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER'),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const exam = await ExamModel.findOneAndDelete({ _id: req.params.id, organizationId: orgId });
+    if (!exam) {
+      fail(res, 404, 'NOT_FOUND', 'Examination not found.');
+      return;
+    }
+    await AuditLogModel.create({
+      organizationId: orgId,
+      actorId: req.auth!.userId,
+      actorRole: req.auth!.role,
+      action: 'EXAM_DELETED',
+      targetType: 'Exam',
+      targetId: exam._id.toString(),
+      details: { title: exam.title },
+    });
+    ok(res, { deleted: true, id: exam._id.toString() });
+  },
+);
+
+examRouter.delete(
+  '/questions/section/:sectionName',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER'),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const secName = decodeURIComponent(String(req.params.sectionName));
+    const result = await QuestionModel.updateMany(
+      {
+        organizationId: orgId,
+        archived: false,
+        $or: [{ sectionName: secName }, { category: secName }],
+      },
+      { $set: { archived: true } },
+    );
+    ok(res, { archivedCount: result.modifiedCount, sectionName: secName });
+  },
+);
+
 examRouter.patch(
   '/exams/:id',
   requireAuth,
@@ -440,6 +492,49 @@ examRouter.patch(
       return;
     }
     ok(res, exam);
+  },
+);
+
+examRouter.delete(
+  '/exams/:id',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER'),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const exam = await ExamModel.findOneAndDelete({ _id: req.params.id, organizationId: orgId });
+    if (!exam) {
+      fail(res, 404, 'NOT_FOUND', 'Examination not found.');
+      return;
+    }
+    await AuditLogModel.create({
+      organizationId: orgId,
+      actorId: req.auth!.userId,
+      actorRole: req.auth!.role,
+      action: 'EXAM_DELETED',
+      targetType: 'Exam',
+      targetId: exam._id.toString(),
+      details: { title: exam.title },
+    });
+    ok(res, { deleted: true, id: exam._id.toString() });
+  },
+);
+
+examRouter.delete(
+  '/questions/section/:sectionName',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER'),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const secName = decodeURIComponent(String(req.params.sectionName));
+    const result = await QuestionModel.updateMany(
+      {
+        organizationId: orgId,
+        archived: false,
+        $or: [{ sectionName: secName }, { category: secName }],
+      },
+      { $set: { archived: true } },
+    );
+    ok(res, { archivedCount: result.modifiedCount, sectionName: secName });
   },
 );
 
