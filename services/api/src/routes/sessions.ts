@@ -36,6 +36,7 @@ sessionRouter.post('/exams/:examId/session/init', requireAuth, async (req: Reque
   const candidateId = req.auth!.role === 'CANDIDATE' ? req.auth!.userId : String(req.body.candidateId || req.auth!.userId);
   if (
     req.auth!.role === 'CANDIDATE' &&
+    exam.assignedCandidateIds.length > 0 &&
     !exam.assignedCandidateIds.some((id) => id.toString() === candidateId)
   ) {
     fail(res, 403, 'NOT_ASSIGNED', 'You are not assigned to this examination.');

@@ -170,13 +170,7 @@ export const QuestionBankPage: React.FC = () => {
 
   const allItems = qQuery.data?.items ?? [];
   const sectionNames = Array.from(
-    new Set([
-      'Core Concepts',
-      'Algorithms',
-      'Programming',
-      'Security',
-      ...allItems.map((i) => i.sectionName || i.category || 'General'),
-    ]),
+    new Set(allItems.map((i) => i.sectionName || i.category || 'General')),
   );
 
   const visibleItems =
@@ -350,11 +344,12 @@ export const QuestionBankPage: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
-  const openAssignBankModal = () => {
+  const openAssignBankModal = (sectionOverride?: string) => {
+    const targetSec = sectionOverride ?? activeSection;
+    if (sectionOverride) setActiveSection(sectionOverride);
     const defaultTitle =
-      activeSection === 'ALL' ? 'Question Bank Assessment' : `${activeSection} Assessment`;
+      targetSec === 'ALL' ? 'Question Bank Assessment' : `${targetSec} Assessment`;
     setAssignExamTitle(defaultTitle);
-    setAssignCandidateIds((qbCandidatesQ.data ?? []).map((c) => c._id));
     setAssignBankOpen(true);
   };
 
@@ -371,11 +366,7 @@ export const QuestionBankPage: React.FC = () => {
         : visibleItems;
 
     if (targetQuestions.length === 0) {
-      setFeedback('Add or select at least one question before assigning to candidates.');
-      return;
-    }
-    if (assignCandidateIds.length === 0) {
-      setFeedback('Select at least one candidate to assign.');
+      setFeedback('Add or select at least one question before publishing.');
       return;
     }
 
@@ -394,7 +385,7 @@ export const QuestionBankPage: React.FC = () => {
         monitoringPolicyId: policyId,
         targetYear: assignTargetYear,
         questionIds: targetQuestions.map((q) => q._id),
-        assignedCandidateIds: assignCandidateIds,
+        assignedCandidateIds: [],
       }),
     });
 
@@ -406,7 +397,9 @@ export const QuestionBankPage: React.FC = () => {
     setAssignBankOpen(false);
     setSelectedQIds([]);
     setFeedback(
-      `Published "${assignExamTitle}" (${targetQuestions.length} questions, ${totalMarks} marks) to ${assignCandidateIds.length} candidate(s).`,
+      `Published "${assignExamTitle}" (${targetQuestions.length} questions, ${totalMarks} marks) for ${
+        assignTargetYear === 'ALL' ? 'All Years' : assignTargetYear
+      }.`,
     );
     void qc.invalidateQueries({ queryKey: ['admin-exams'] });
   };
@@ -415,17 +408,26 @@ export const QuestionBankPage: React.FC = () => {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Question Bank & Sections</h1>
+          <h1 className="text-2xl font-bold">
+            {activeSection === 'ALL' ? 'Examinations & Question Sets' : `Set: ${activeSection}`}
+          </h1>
           <p className="text-sm text-slate-500">
-            Organize questions by section, configure per-question marks & negative weightage, and assign directly to candidates.
+            {activeSection === 'ALL'
+              ? 'View your question bank sets by name, open any set to edit questions, or publish a set by Academic Year (1st–4th Year).'
+              : 'Every question in this set can be edited, duplicated, or deleted.'}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={openAssignBankModal}>
-            <Users className="h-4 w-4" /> Assign to Candidates ({selectedQIds.length > 0 ? selectedQIds.length : visibleItems.length} Qs)
+          {activeSection !== 'ALL' && (
+            <Button variant="outline" onClick={() => setActiveSection('ALL')}>
+              ← Back to All Sets
+            </Button>
+          )}
+          <Button variant="secondary" onClick={() => openAssignBankModal()}>
+            <Users className="h-4 w-4" /> Publish by Year ({selectedQIds.length > 0 ? selectedQIds.length : visibleItems.length} Qs)
           </Button>
           <Button variant="outline" onClick={() => setImportOpen(true)}>
-            <Upload className="h-4 w-4" /> Bulk Import
+            <Upload className="h-4 w-4" /> Import Excel / JSON
           </Button>
           <Button onClick={openCreateModal}>
             <Plus className="h-4 w-4" /> Create Question
@@ -543,6 +545,14 @@ export const QuestionBankPage: React.FC = () => {
                 <StatusBadge tone="success" label={`${secMarks} Marks`} />
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {activeSection === 'ALL' && (
+                  <Button size="sm" onClick={() => setActiveSection(secName)}>
+                    Open Questions
+                  </Button>
+                )}
+                <Button size="sm" variant="outline" onClick={() => openAssignBankModal(secName)}>
+                  Publish by Year
+                </Button>
                 <Button
                   size="sm"
                   variant="outline"
@@ -563,6 +573,7 @@ export const QuestionBankPage: React.FC = () => {
                   onClick={async () => {
                     if (!window.confirm(`Delete all ${secItems.length} questions in "${secName}"?`)) return;
                     await apiFetch(`/questions/section/${encodeURIComponent(secName)}`, { method: 'DELETE' });
+                    if (activeSection === secName) setActiveSection('ALL');
                     setFeedback(`Deleted question set "${secName}".`);
                     void qc.invalidateQueries({ queryKey: ['questions'] });
                   }}
@@ -897,15 +908,15 @@ export const QuestionBankPage: React.FC = () => {
         </div>
       </Dialog>
 
-      {/* Assign Question Bank Directly to Candidates */}
+      {/* Publish Question Bank Set by Academic Year */}
       <Dialog
         open={assignBankOpen}
         onClose={() => setAssignBankOpen(false)}
-        title="Assign Question Bank to Candidates"
+        title="Publish Question Set by Academic Year"
       >
         <form onSubmit={assignQuestionBankToStudents} className="space-y-4">
           <p className="text-xs text-slate-500">
-            Publishes {selectedQIds.length > 0 ? `${selectedQIds.length} selected` : `${visibleItems.length} section`} question(s) as an active examination assigned to the chosen candidates.
+            Publishes {selectedQIds.length > 0 ? `${selectedQIds.length} selected` : `${visibleItems.length} section`} question(s) as an active examination for all candidates in the chosen Academic Year.
           </p>
           <Input
             label="Assessment Title"
@@ -934,55 +945,8 @@ export const QuestionBankPage: React.FC = () => {
             ]}
           />
 
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold">Select Candidates ({assignCandidateIds.length})</span>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setAssignCandidateIds((qbCandidatesQ.data ?? []).map((c) => c._id))}
-                  className="text-blue-600 font-medium hover:underline cursor-pointer"
-                >
-                  Select All
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAssignCandidateIds([])}
-                  className="text-slate-500 font-medium hover:underline cursor-pointer"
-                >
-                  Clear
-                </button>
-              </div>
-            </div>
-            <div className="max-h-52 space-y-1.5 overflow-y-auto pr-1">
-              {(qbCandidatesQ.data ?? []).map((c) => {
-                const checked = assignCandidateIds.includes(c._id);
-                return (
-                  <label
-                    key={c._id}
-                    className="flex items-center gap-2.5 rounded-xl border border-slate-200 p-2.5 text-xs cursor-pointer dark:border-slate-800"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() =>
-                        setAssignCandidateIds((prev) =>
-                          checked ? prev.filter((id) => id !== c._id) : [...prev, c._id],
-                        )
-                      }
-                    />
-                    <div>
-                      <span className="font-medium block">{c.fullName}</span>
-                      <span className="text-slate-500">{c.email}</span>
-                    </div>
-                  </label>
-                );
-              })}
-            </div>
-          </div>
-
           <Button type="submit" className="w-full">
-            Publish & Assign to Candidates
+            Publish Question Paper for Selected Year
           </Button>
         </form>
       </Dialog>
@@ -1114,7 +1078,27 @@ export const ExamsAdminPage: React.FC = () => {
           {
             key: 'year',
             header: 'Year',
-            render: (r) => <StatusBadge tone="info" label={r.targetYear && r.targetYear !== 'ALL' ? r.targetYear : 'All Years'} />,
+            render: (r) => (
+              <select
+                value={r.targetYear || 'ALL'}
+                onChange={async (e) => {
+                  const targetYear = e.target.value;
+                  await apiFetch(`/exams/${r._id}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ targetYear }),
+                  });
+                  setExamMsg(`Updated "${r.title}" target year to ${targetYear === 'ALL' ? 'All Years' : targetYear}.`);
+                  void qc.invalidateQueries({ queryKey: ['admin-exams'] });
+                }}
+                className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium dark:border-slate-700 dark:bg-slate-900"
+              >
+                <option value="ALL">All Years</option>
+                <option value="1st Year">1st Year</option>
+                <option value="2nd Year">2nd Year</option>
+                <option value="3rd Year">3rd Year</option>
+                <option value="4th Year">4th Year</option>
+              </select>
+            ),
           },
           { key: 'mode', header: 'Mode', render: (r) => r.mode },
           { key: 'duration', header: 'Duration', render: (r) => `${r.durationMinutes} min` },

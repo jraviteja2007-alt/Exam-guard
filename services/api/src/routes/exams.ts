@@ -468,16 +468,26 @@ examRouter.get('/exams', requireAuth, async (req: Request, res: Response) => {
   const orgId = resolveScopedOrgId(req);
   const filter: Record<string, unknown> = { organizationId: orgId };
   if (req.auth!.role === 'CANDIDATE') {
-    filter.assignedCandidateIds = req.auth!.userId;
     filter.status = { $in: ['PUBLISHED', 'ACTIVE', 'COMPLETED'] };
     const candUser = await (await import('../models/User.js')).UserModel.findById(req.auth!.userId).select('academicYear').lean();
+    const andClauses: Array<Record<string, unknown>> = [
+      {
+        $or: [
+          { assignedCandidateIds: { $size: 0 } },
+          { assignedCandidateIds: req.auth!.userId },
+        ],
+      },
+    ];
     if (candUser?.academicYear) {
-      filter.$or = [
-        { targetYear: 'ALL' },
-        { targetYear: candUser.academicYear },
-        { targetYear: { $exists: false } },
-      ];
+      andClauses.push({
+        $or: [
+          { targetYear: 'ALL' },
+          { targetYear: candUser.academicYear },
+          { targetYear: { $exists: false } },
+        ],
+      });
     }
+    filter.$and = andClauses;
   } else if (req.auth!.role === 'INVIGILATOR') {
     filter.$or = [
       { assignedInvigilatorIds: req.auth!.userId },
@@ -505,6 +515,7 @@ examRouter.get('/exams/:id', requireAuth, async (req: Request, res: Response) =>
   }
   if (
     req.auth!.role === 'CANDIDATE' &&
+    exam.assignedCandidateIds.length > 0 &&
     !exam.assignedCandidateIds.some((id) => id.toString() === req.auth!.userId)
   ) {
     fail(res, 403, 'NOT_ASSIGNED', 'You are not assigned to this examination.');
@@ -717,6 +728,7 @@ examRouter.get('/exams/:id/offline-package', requireAuth, async (req: Request, r
   }
   if (
     req.auth!.role === 'CANDIDATE' &&
+    exam.assignedCandidateIds.length > 0 &&
     !exam.assignedCandidateIds.some((id) => id.toString() === req.auth!.userId)
   ) {
     fail(res, 403, 'NOT_ASSIGNED', 'You are not assigned to this examination.');
