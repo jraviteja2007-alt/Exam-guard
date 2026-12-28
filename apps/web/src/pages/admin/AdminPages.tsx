@@ -91,6 +91,7 @@ export const AdminOverviewPage: React.FC = () => {
 // --- QUESTION BANK ---
 interface QuestionRow {
   _id: string;
+  questionSetName?: string;
   title: string;
   subject: string;
   sectionName?: string;
@@ -111,6 +112,7 @@ interface QuestionRow {
 export const QuestionBankPage: React.FC = () => {
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
+  const [activeSet, setActiveSet] = useState<string>('ALL');
   const [activeSection, setActiveSection] = useState<string>('ALL');
   const [typeFilter, setTypeFilter] = useState<string>('');
   const [diffFilter, setDiffFilter] = useState<string>('');
@@ -128,6 +130,7 @@ export const QuestionBankPage: React.FC = () => {
   const [assignCandidateIds, setAssignCandidateIds] = useState<string[]>([]);
 
   const [title, setTitle] = useState('');
+  const [questionSetName, setQuestionSetName] = useState('Default Assessment');
   const [subject, setSubject] = useState('Computer Science');
   const [sectionName, setSectionName] = useState('Core Concepts');
   const [difficulty, setDifficulty] = useState('MEDIUM');
@@ -169,14 +172,19 @@ export const QuestionBankPage: React.FC = () => {
   });
 
   const allItems = qQuery.data?.items ?? [];
+  const setItems =
+    activeSet === 'ALL'
+      ? allItems
+      : allItems.filter((i) => (i.questionSetName || 'Default Assessment') === activeSet);
+
   const sectionNames = Array.from(
-    new Set(allItems.map((i) => i.sectionName || i.category || 'General')),
+    new Set(setItems.map((i) => i.sectionName || i.category || 'General')),
   );
 
   const visibleItems =
     activeSection === 'ALL'
-      ? allItems
-      : allItems.filter((i) => (i.sectionName || i.category || 'General') === activeSection);
+      ? setItems
+      : setItems.filter((i) => (i.sectionName || i.category || 'General') === activeSection);
 
   const totalBankMarks = allItems.reduce((sum, q) => sum + (q.marks || 0), 0);
   const sectionMarks = visibleItems.reduce((sum, q) => sum + (q.marks || 0), 0);
@@ -185,8 +193,9 @@ export const QuestionBankPage: React.FC = () => {
   const openCreateModal = () => {
     setEditingId(null);
     setTitle('');
+    setQuestionSetName(activeSet === 'ALL' ? 'Default Assessment' : activeSet);
     setSubject('Computer Science');
-    setSectionName(activeSection === 'ALL' ? 'Core Concepts' : activeSection);
+    setSectionName(activeSection === 'ALL' ? 'General' : activeSection);
     setDifficulty('MEDIUM');
     setType('MCQ');
     setPrompt('');
@@ -208,6 +217,7 @@ export const QuestionBankPage: React.FC = () => {
   const openEditModal = (row: QuestionRow) => {
     setEditingId(row._id);
     setTitle(row.title);
+    setQuestionSetName(row.questionSetName || 'Default Assessment');
     setSubject(row.subject);
     setSectionName(row.sectionName || row.category || 'General');
     setDifficulty(row.difficulty);
@@ -233,6 +243,7 @@ export const QuestionBankPage: React.FC = () => {
   const saveQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
     const payload = {
+      questionSetName: questionSetName.trim() || 'Default Assessment',
       title,
       subject,
       sectionName: sectionName.trim() || 'General',
@@ -313,7 +324,10 @@ export const QuestionBankPage: React.FC = () => {
       try {
         const res = await apiFetch<{ importedCount: number; errors: string[] }>('/questions/import-excel', {
           method: 'POST',
-          body: JSON.stringify({ fileBase64: String(reader.result ?? '') }),
+          body: JSON.stringify({
+            fileBase64: String(reader.result ?? ''),
+            questionSetName: activeSet === 'ALL' ? undefined : activeSet,
+          }),
         });
         setImportOpen(false);
         setFeedback(
@@ -344,11 +358,11 @@ export const QuestionBankPage: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
-  const openAssignBankModal = (sectionOverride?: string) => {
-    const targetSec = sectionOverride ?? activeSection;
-    if (sectionOverride) setActiveSection(sectionOverride);
+  const openAssignBankModal = (setOrSectionOverride?: string) => {
+    const targetSet = setOrSectionOverride ?? activeSet;
+    if (setOrSectionOverride && activeSet === 'ALL') setActiveSet(setOrSectionOverride);
     const defaultTitle =
-      targetSec === 'ALL' ? 'Question Bank Assessment' : `${targetSec} Assessment`;
+      targetSet === 'ALL' ? 'Question Bank Assessment' : targetSet;
     setAssignExamTitle(defaultTitle);
     setAssignBankOpen(true);
   };
@@ -409,17 +423,23 @@ export const QuestionBankPage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">
-            {activeSection === 'ALL' ? 'Examinations & Question Sets' : `Set: ${activeSection}`}
+            {activeSet === 'ALL' ? 'Assessment Sets & Question Bank' : `Assessment Set: ${activeSet}`}
           </h1>
           <p className="text-sm text-slate-500">
-            {activeSection === 'ALL'
-              ? 'View your question bank sets by name, open any set to edit questions, or publish a set by Academic Year (1st–4th Year).'
-              : 'Every question in this set can be edited, duplicated, or deleted.'}
+            {activeSet === 'ALL'
+              ? 'Each Assessment Set can contain multiple sections (e.g. Aptitude, Algorithms, DBMS). Open any set to manage its sections & questions, or publish by Academic Year.'
+              : 'Manage sections and edit any question inside this assessment set.'}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {activeSection !== 'ALL' && (
-            <Button variant="outline" onClick={() => setActiveSection('ALL')}>
+          {activeSet !== 'ALL' && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                setActiveSet('ALL');
+                setActiveSection('ALL');
+              }}
+            >
               ← Back to All Sets
             </Button>
           )}
@@ -524,65 +544,132 @@ export const QuestionBankPage: React.FC = () => {
         </div>
       </div>
 
-      {Object.entries(
-        visibleItems.reduce<Record<string, typeof visibleItems>>((acc, item) => {
-          const sec = item.sectionName || item.category || 'General';
-          if (!acc[sec]) acc[sec] = [];
-          acc[sec].push(item);
-          return acc;
-        }, {}),
-      ).map(([secName, secItems]) => {
-        const secMarks = secItems.reduce((sum, q) => sum + (q.marks || 0), 0);
-        const allSecSelected = secItems.every((q) => selectedQIds.includes(q._id));
-        return (
-          <Card key={secName} className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5 dark:border-slate-800">
-              <div className="flex items-center gap-2.5">
-                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                  Section: {secName}
-                </h2>
-                <StatusBadge tone="info" label={`${secItems.length} Questions`} />
-                <StatusBadge tone="success" label={`${secMarks} Marks`} />
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {activeSection === 'ALL' && (
-                  <Button size="sm" onClick={() => setActiveSection(secName)}>
-                    Open Questions
+      {activeSet === 'ALL' ? (
+        <div className="space-y-4">
+          {Object.entries(
+            allItems.reduce<Record<string, typeof allItems>>((acc, item) => {
+              const sName = item.questionSetName || 'Default Assessment';
+              if (!acc[sName]) acc[sName] = [];
+              acc[sName].push(item);
+              return acc;
+            }, {}),
+          ).map(([sName, sItems]) => {
+            const secList = Array.from(new Set(sItems.map((q) => q.sectionName || q.category || 'General')));
+            const sMarks = sItems.reduce((sum, q) => sum + (q.marks || 0), 0);
+            return (
+              <Card key={sName} className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">{sName}</h2>
+                      <StatusBadge tone="info" label={`${secList.length} Sections`} />
+                      <StatusBadge tone="info" label={`${sItems.length} Questions`} />
+                      <StatusBadge tone="success" label={`${sMarks} Marks`} />
+                    </div>
+                    <p className="text-xs text-slate-500">
+                      Sections: {secList.join(' • ')}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setActiveSet(sName);
+                        setActiveSection('ALL');
+                      }}
+                    >
+                      Open Set & Sections
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => openAssignBankModal(sName)}>
+                      Publish by Year
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onClick={async () => {
+                        if (!window.confirm(`Delete entire assessment set "${sName}" (${sItems.length} questions)?`)) return;
+                        await apiFetch(`/questions/set/${encodeURIComponent(sName)}`, { method: 'DELETE' });
+                        setFeedback(`Deleted assessment set "${sName}".`);
+                        void qc.invalidateQueries({ queryKey: ['questions'] });
+                      }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Delete Set
+                    </Button>
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+          {allItems.length === 0 && (
+            <Card className="p-8 text-center text-sm text-slate-500">
+              No question bank sets found. Click <strong>Create Question</strong> or <strong>Import Excel / JSON</strong> to create your first assessment set.
+            </Card>
+          )}
+        </div>
+      ) : (
+        Object.entries(
+          visibleItems.reduce<Record<string, typeof visibleItems>>((acc, item) => {
+            const sec = item.sectionName || item.category || 'General';
+            if (!acc[sec]) acc[sec] = [];
+            acc[sec].push(item);
+            return acc;
+          }, {}),
+        ).map(([secName, secItems]) => {
+          const secMarks = secItems.reduce((sum, q) => sum + (q.marks || 0), 0);
+          const allSecSelected = secItems.every((q) => selectedQIds.includes(q._id));
+          return (
+            <Card key={secName} className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5 dark:border-slate-800">
+                <div className="flex items-center gap-2.5">
+                  <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    Section: {secName}
+                  </h2>
+                  <StatusBadge tone="info" label={`${secItems.length} Questions`} />
+                  <StatusBadge tone="success" label={`${secMarks} Marks`} />
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setEditingId(null);
+                      setTitle('');
+                      setQuestionSetName(activeSet);
+                      setSectionName(secName);
+                      setModalOpen(true);
+                    }}
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Add Question
                   </Button>
-                )}
-                <Button size="sm" variant="outline" onClick={() => openAssignBankModal(secName)}>
-                  Publish by Year
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    const ids = secItems.map((q) => q._id);
-                    setSelectedQIds((prev) =>
-                      allSecSelected
-                        ? prev.filter((id) => !ids.includes(id))
-                        : Array.from(new Set([...prev, ...ids])),
-                    );
-                  }}
-                >
-                  {allSecSelected ? 'Deselect Section' : 'Select Section'}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  onClick={async () => {
-                    if (!window.confirm(`Delete all ${secItems.length} questions in "${secName}"?`)) return;
-                    await apiFetch(`/questions/section/${encodeURIComponent(secName)}`, { method: 'DELETE' });
-                    if (activeSection === secName) setActiveSection('ALL');
-                    setFeedback(`Deleted question set "${secName}".`);
-                    void qc.invalidateQueries({ queryKey: ['questions'] });
-                  }}
-                >
-                  <Trash2 className="h-3.5 w-3.5" /> Delete Set
-                </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const ids = secItems.map((q) => q._id);
+                      setSelectedQIds((prev) =>
+                        allSecSelected
+                          ? prev.filter((id) => !ids.includes(id))
+                          : Array.from(new Set([...prev, ...ids])),
+                      );
+                    }}
+                  >
+                    {allSecSelected ? 'Deselect Section' : 'Select Section'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={async () => {
+                      if (!window.confirm(`Delete all ${secItems.length} questions in section "${secName}"?`)) return;
+                      await apiFetch(`/questions/section/${encodeURIComponent(secName)}`, { method: 'DELETE' });
+                      if (activeSection === secName) setActiveSection('ALL');
+                      setFeedback(`Deleted section "${secName}".`);
+                      void qc.invalidateQueries({ queryKey: ['questions'] });
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Delete Section
+                  </Button>
+                </div>
               </div>
-            </div>
-            {activeSection !== 'ALL' && (
               <DataTable
                 columns={[
                 {
@@ -658,10 +745,10 @@ export const QuestionBankPage: React.FC = () => {
               rows={secItems}
               keyExtractor={(r) => r._id}
             />
-            )}
-          </Card>
-        );
-      })}
+            </Card>
+          );
+        })
+      )}
 
       {/* Create / Edit Question Modal */}
       <Dialog
@@ -672,14 +759,21 @@ export const QuestionBankPage: React.FC = () => {
       >
         <form onSubmit={saveQuestion} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Input label="Question Title" required value={title} onChange={(e) => setTitle(e.target.value)} />
+            <Input
+              label="Assessment / Set Name"
+              required
+              value={questionSetName}
+              onChange={(e) => setQuestionSetName(e.target.value)}
+              placeholder="e.g. 2nd Year Mid-Term"
+            />
             <Input
               label="Section Name"
               required
               value={sectionName}
               onChange={(e) => setSectionName(e.target.value)}
-              placeholder="e.g. Algorithms, Aptitude, Core CS"
+              placeholder="e.g. Algorithms, Aptitude, DBMS"
             />
+            <Input label="Question Title" required value={title} onChange={(e) => setTitle(e.target.value)} />
             <Input label="Subject" required value={subject} onChange={(e) => setSubject(e.target.value)} />
             <Select
               label="Difficulty"
@@ -973,6 +1067,7 @@ export const ExamsAdminPage: React.FC = () => {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState('');
+  const [questionSetName, setQuestionSetName] = useState('Default Assessment');
   const [subject, setSubject] = useState('Computer Science');
   const [durationMinutes, setDurationMinutes] = useState(60);
   const [assignExam, setAssignExam] = useState<AdminExamRow | null>(null);

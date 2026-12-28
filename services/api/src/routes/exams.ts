@@ -14,6 +14,7 @@ export const examRouter = Router();
 
 // --- QUESTION BANK ---
 const questionSchema = z.object({
+  questionSetName: z.string().min(1).default('Default Assessment'),
   subject: z.string().min(1),
   sectionName: z.string().min(1).default('General'),
   category: z.string().min(1).default('General'),
@@ -246,7 +247,10 @@ examRouter.post(
   requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER'),
   async (req: Request, res: Response) => {
     const orgId = resolveScopedOrgId(req);
-    const { fileBase64 } = req.body as { fileBase64?: string };
+    const { fileBase64, questionSetName: bodySetName } = req.body as {
+      fileBase64?: string;
+      questionSetName?: string;
+    };
     if (!fileBase64) {
       fail(res, 400, 'VALIDATION_ERROR', 'Excel fileBase64 is required.');
       return;
@@ -291,6 +295,12 @@ examRouter.post(
       const rawDiff = (getVal('difficulty') || 'MEDIUM').toUpperCase();
       const difficulty = ['EASY', 'MEDIUM', 'HARD'].includes(rawDiff) ? rawDiff : 'MEDIUM';
 
+      const questionSetName =
+        getVal('questionSetName') ||
+        getVal('assessmentName') ||
+        getVal('setName') ||
+        bodySetName?.trim() ||
+        'Default Assessment';
       const sectionName = getVal('sectionName') || getVal('section') || getVal('category') || 'General';
       const subject = getVal('subject') || 'General';
       const marks = Math.max(1, Number(getVal('marks') || 4));
@@ -333,6 +343,7 @@ examRouter.post(
 
       docs.push({
         organizationId: orgId,
+        questionSetName,
         title,
         prompt,
         subject,
@@ -657,6 +668,33 @@ examRouter.delete(
   },
 );
 
+examRouter.delete(
+  '/questions/set/:setName',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER'),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const setName = decodeURIComponent(String(req.params.setName));
+    const matchFilter: Record<string, unknown> =
+      setName.toLowerCase() === 'default assessment'
+        ? {
+            organizationId: orgId,
+            archived: false,
+            $or: [
+              { questionSetName: { $in: ['Default Assessment', '', null] } },
+              { questionSetName: { $exists: false } },
+            ],
+          }
+        : {
+            organizationId: orgId,
+            archived: false,
+            questionSetName: setName,
+          };
+    const result = await QuestionModel.updateMany(matchFilter, { $set: { archived: true } });
+    ok(res, { archivedCount: result.modifiedCount, questionSetName: setName });
+  },
+);
+
 examRouter.patch(
   '/exams/:id',
   requireAuth,
@@ -733,6 +771,33 @@ examRouter.delete(
           };
     const result = await QuestionModel.updateMany(matchFilter, { $set: { archived: true } });
     ok(res, { archivedCount: result.modifiedCount, sectionName: secName });
+  },
+);
+
+examRouter.delete(
+  '/questions/set/:setName',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER'),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const setName = decodeURIComponent(String(req.params.setName));
+    const matchFilter: Record<string, unknown> =
+      setName.toLowerCase() === 'default assessment'
+        ? {
+            organizationId: orgId,
+            archived: false,
+            $or: [
+              { questionSetName: { $in: ['Default Assessment', '', null] } },
+              { questionSetName: { $exists: false } },
+            ],
+          }
+        : {
+            organizationId: orgId,
+            archived: false,
+            questionSetName: setName,
+          };
+    const result = await QuestionModel.updateMany(matchFilter, { $set: { archived: true } });
+    ok(res, { archivedCount: result.modifiedCount, questionSetName: setName });
   },
 );
 
