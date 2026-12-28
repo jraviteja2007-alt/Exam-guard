@@ -1060,14 +1060,49 @@ export const ExamsAdminPage: React.FC = () => {
     void qc.invalidateQueries({ queryKey: ['admin-exams'] });
   };
 
+  const [examTab, setExamTab] = useState<'sets' | 'exams'>('sets');
+
   return (
-    <div className="space-y-5">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Examinations & Scheduling</h1>
-        <Button onClick={() => setOpen(true)}>
-          <Plus className="h-4 w-4" /> Create Examination
-        </Button>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setExamTab('sets')}
+            className={`rounded-xl px-4 py-2 text-sm font-semibold transition-colors cursor-pointer ${
+              examTab === 'sets'
+                ? 'bg-blue-600 text-white'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+            }`}
+          >
+            Question Bank Sets
+          </button>
+          <button
+            type="button"
+            onClick={() => setExamTab('exams')}
+            className={`rounded-xl px-4 py-2 text-sm font-semibold transition-colors cursor-pointer ${
+              examTab === 'exams'
+                ? 'bg-blue-600 text-white'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+            }`}
+          >
+            Published Examinations ({(examsQ.data ?? []).length})
+          </button>
+        </div>
+        {examTab === 'exams' && (
+          <Button onClick={() => setOpen(true)}>
+            <Plus className="h-4 w-4" /> Create Examination
+          </Button>
+        )}
       </div>
+
+      {examTab === 'sets' ? (
+        <QuestionBankPage />
+      ) : (
+        <div className="space-y-5">
+          <div className="flex items-center justify-between">
+            <h1 className="text-2xl font-bold">Published Examinations & Scheduling</h1>
+          </div>
 
       {examMsg && <AlertBanner tone="info" title="Examination Update" message={examMsg} />}
 
@@ -1225,6 +1260,8 @@ export const ExamsAdminPage: React.FC = () => {
           </div>
         </div>
       </Dialog>
+        </div>
+      )}
     </div>
   );
 };
