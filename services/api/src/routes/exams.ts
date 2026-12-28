@@ -636,14 +636,23 @@ examRouter.delete(
   async (req: Request, res: Response) => {
     const orgId = resolveScopedOrgId(req);
     const secName = decodeURIComponent(String(req.params.sectionName));
-    const result = await QuestionModel.updateMany(
-      {
-        organizationId: orgId,
-        archived: false,
-        $or: [{ sectionName: secName }, { category: secName }],
-      },
-      { $set: { archived: true } },
-    );
+    const matchFilter: Record<string, unknown> =
+      secName.toLowerCase() === 'general'
+        ? {
+            organizationId: orgId,
+            archived: false,
+            $or: [
+              { sectionName: { $in: ['General', '', null] } },
+              { sectionName: { $exists: false } },
+              { category: { $in: ['General', '', null] } },
+            ],
+          }
+        : {
+            organizationId: orgId,
+            archived: false,
+            $or: [{ sectionName: secName }, { category: secName }],
+          };
+    const result = await QuestionModel.updateMany(matchFilter, { $set: { archived: true } });
     ok(res, { archivedCount: result.modifiedCount, sectionName: secName });
   },
 );
@@ -706,14 +715,23 @@ examRouter.delete(
   async (req: Request, res: Response) => {
     const orgId = resolveScopedOrgId(req);
     const secName = decodeURIComponent(String(req.params.sectionName));
-    const result = await QuestionModel.updateMany(
-      {
-        organizationId: orgId,
-        archived: false,
-        $or: [{ sectionName: secName }, { category: secName }],
-      },
-      { $set: { archived: true } },
-    );
+    const matchFilter: Record<string, unknown> =
+      secName.toLowerCase() === 'general'
+        ? {
+            organizationId: orgId,
+            archived: false,
+            $or: [
+              { sectionName: { $in: ['General', '', null] } },
+              { sectionName: { $exists: false } },
+              { category: { $in: ['General', '', null] } },
+            ],
+          }
+        : {
+            organizationId: orgId,
+            archived: false,
+            $or: [{ sectionName: secName }, { category: secName }],
+          };
+    const result = await QuestionModel.updateMany(matchFilter, { $set: { archived: true } });
     ok(res, { archivedCount: result.modifiedCount, sectionName: secName });
   },
 );

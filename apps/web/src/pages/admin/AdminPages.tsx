@@ -582,8 +582,9 @@ export const QuestionBankPage: React.FC = () => {
                 </Button>
               </div>
             </div>
-            <DataTable
-              columns={[
+            {activeSection !== 'ALL' && (
+              <DataTable
+                columns={[
                 {
                   key: 'select',
                   header: 'Pick',
@@ -657,6 +658,7 @@ export const QuestionBankPage: React.FC = () => {
               rows={secItems}
               keyExtractor={(r) => r._id}
             />
+            )}
           </Card>
         );
       })}
