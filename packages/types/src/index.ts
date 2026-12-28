@@ -234,6 +234,7 @@ export interface Question {
   id: string;
   organizationId: string;
   subject: string;
+  sectionName?: string;
   category: string;
   difficulty: DifficultyLevel;
   type: QuestionType;

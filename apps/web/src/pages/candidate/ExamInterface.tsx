@@ -645,6 +645,26 @@ export const ExamInterface: React.FC = () => {
     }
   };
 
+  const examSections = useMemo(() => {
+    if (!exam) return [];
+    const map = new Map<string, { name: string; firstIndex: number; count: number; answeredCount: number }>();
+    exam.questionIds.forEach((q, idx) => {
+      const name = q.sectionName || q.category || 'General';
+      const st = answers[q._id]?.paletteStatus ?? 'NOT_VISITED';
+      const isAns = st === 'ANSWERED' || st === 'ANSWERED_AND_MARKED';
+      const existing = map.get(name);
+      if (!existing) {
+        map.set(name, { name, firstIndex: idx, count: 1, answeredCount: isAns ? 1 : 0 });
+      } else {
+        existing.count += 1;
+        if (isAns) existing.answeredCount += 1;
+      }
+    });
+    return Array.from(map.values());
+  }, [exam, answers]);
+
+  const currentSectionName = currentQuestion?.sectionName || currentQuestion?.category || 'General';
+
   const summaryCounts = useMemo(() => {
     if (!exam) return { answered: 0, marked: 0 };
     let answered = 0;
@@ -893,6 +913,41 @@ export const ExamInterface: React.FC = () => {
         </div>
       )}
 
+      {/* Top Section Traversal Bar */}
+      {examSections.length > 0 && (
+        <div className="border-b border-slate-200 bg-white px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 mr-1">
+              Sections:
+            </span>
+            {examSections.map((sec) => {
+              const isActive = sec.name === currentSectionName;
+              return (
+                <button
+                  key={sec.name}
+                  type="button"
+                  onClick={() => setCurrentIdx(sec.firstIndex)}
+                  className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    isActive
+                      ? 'border-blue-600 bg-blue-600 text-white shadow-xs'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <span>{sec.name}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] ${
+                      isActive ? 'bg-blue-500 text-white' : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {sec.answeredCount}/{sec.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Main Split Workspace */}
       <div className="flex-1 grid gap-4 p-4 lg:grid-cols-12">
         {/* Question Workspace */}
@@ -900,7 +955,7 @@ export const ExamInterface: React.FC = () => {
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
               <span className="text-sm font-semibold text-blue-600">
-                Question {currentIdx + 1} of {exam.questionIds.length} ({currentQuestion.type})
+                Section: {currentSectionName} • Question {currentIdx + 1} of {exam.questionIds.length} ({currentQuestion.type})
               </span>
               <span className="text-xs text-slate-500">
                 +{currentQuestion.marks} Marks
