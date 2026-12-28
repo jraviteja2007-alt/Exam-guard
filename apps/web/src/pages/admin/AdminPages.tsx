@@ -311,6 +311,45 @@ export const QuestionBankPage: React.FC = () => {
     }
   };
 
+  const handleExcelFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const res = await apiFetch<{ importedCount: number; errors: string[] }>('/questions/import-excel', {
+          method: 'POST',
+          body: JSON.stringify({ fileBase64: String(reader.result ?? '') }),
+        });
+        setImportOpen(false);
+        setFeedback(
+          `Imported ${res.importedCount} questions from Excel.${
+            res.errors?.length ? ` (${res.errors.length} row warnings)` : ''
+          }`,
+        );
+        void qc.invalidateQueries({ queryKey: ['questions'] });
+      } catch (err) {
+        setFeedback(err instanceof Error ? err.message : 'Excel import failed.');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const downloadExcelTemplate = async () => {
+    const { accessToken } = getStoredTokens();
+    const res = await fetch(`${API_BASE_URL}/questions/import-template`, {
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+    });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'examguard-questions-template.xlsx';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const openAssignBankModal = () => {
     const defaultTitle =
       activeSection === 'ALL' ? 'Question Bank Assessment' : `${activeSection} Assessment`;
@@ -818,22 +857,44 @@ export const QuestionBankPage: React.FC = () => {
         )}
       </Dialog>
 
-      {/* Bulk JSON Import Modal */}
-      <Dialog open={importOpen} onClose={() => setImportOpen(false)} title="Bulk Import Questions (JSON)">
-        <form onSubmit={runBulkImport} className="space-y-3">
-          <p className="text-xs text-slate-500">
-            Paste a JSON array of question objects (`title`, `subject`, `sectionName`, `type`, `prompt`, `marks`, `options`).
-          </p>
-          <textarea
-            rows={8}
-            required
-            value={importJson}
-            onChange={(e) => setImportJson(e.target.value)}
-            placeholder='[{"title":"Sample","subject":"CS","sectionName":"Core Concepts","type":"MCQ","prompt":"2+2?","marks":2,"options":[{"id":"a","text":"4","isCorrect":true},{"id":"b","text":"5","isCorrect":false}]}]'
-            className="w-full rounded-xl border border-slate-200 p-3 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
-          />
-          <Button type="submit" className="w-full">Validate & Import Questions</Button>
-        </form>
+      {/* Bulk Excel & JSON Import Modal */}
+      <Dialog open={importOpen} onClose={() => setImportOpen(false)} title="Bulk Import Questions (Excel or JSON)">
+        <div className="space-y-4">
+          <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3.5 space-y-2.5 dark:border-blue-900 dark:bg-blue-950/30">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-blue-900 dark:text-blue-200">
+                Import from Excel (.xlsx)
+              </span>
+              <Button type="button" size="sm" variant="outline" onClick={() => void downloadExcelTemplate()}>
+                Download Template (.xlsx)
+              </Button>
+            </div>
+            <input
+              type="file"
+              accept=".xlsx,.xls"
+              onChange={(e) => void handleExcelFileUpload(e)}
+              className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-blue-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-blue-700"
+            />
+            <p className="text-[11px] text-slate-500">
+              Columns: title, subject, sectionName, type (MCQ/MSQ/TRUE_FALSE/NUMERICAL), difficulty, prompt, marks, negativeMarks, optionA–optionD, correctOption (e.g. B or A,C).
+            </p>
+          </div>
+
+          <form onSubmit={runBulkImport} className="space-y-3 border-t border-slate-200 pt-3 dark:border-slate-800">
+            <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Or Paste JSON Array
+            </p>
+            <textarea
+              rows={6}
+              required
+              value={importJson}
+              onChange={(e) => setImportJson(e.target.value)}
+              placeholder='[{"title":"Sample","subject":"CS","sectionName":"Core Concepts","type":"MCQ","prompt":"2+2?","marks":2,"options":[{"id":"a","text":"4","isCorrect":true},{"id":"b","text":"5","isCorrect":false}]}]'
+              className="w-full rounded-xl border border-slate-200 p-3 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
+            />
+            <Button type="submit" className="w-full">Validate & Import JSON Questions</Button>
+          </form>
+        </div>
       </Dialog>
 
       {/* Assign Question Bank Directly to Candidates */}

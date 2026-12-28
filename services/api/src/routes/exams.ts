@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express';
+import ExcelJS from 'exceljs';
 import { z } from 'zod';
 import { DEFAULT_MONITORING_RULES } from '@examguard/config';
 import { requireAuth, requireRole, resolveScopedOrgId } from '../middleware/auth.js';
@@ -188,6 +189,174 @@ examRouter.delete(
       return;
     }
     ok(res, { archived: true, id: q._id.toString() });
+  },
+);
+
+examRouter.get(
+  '/questions/import-template',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER'),
+  async (_req: Request, res: Response) => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Questions');
+    ws.addRow([
+      'title',
+      'subject',
+      'sectionName',
+      'type',
+      'difficulty',
+      'prompt',
+      'marks',
+      'negativeMarks',
+      'optionA',
+      'optionB',
+      'optionC',
+      'optionD',
+      'correctOption',
+      'correctAnswer',
+      'explanation',
+    ]);
+    ws.addRow([
+      'Binary Search Complexity',
+      'Computer Science',
+      'Algorithms',
+      'MCQ',
+      'MEDIUM',
+      'What is the worst-case time complexity of binary search on a sorted array of size n?',
+      4,
+      1,
+      'O(1)',
+      'O(log n)',
+      'O(n)',
+      'O(n log n)',
+      'B',
+      '',
+      'Each step halves the search interval.',
+    ]);
+    const buf = await wb.xlsx.writeBuffer();
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="examguard-questions-template.xlsx"');
+    res.send(Buffer.from(buf));
+  },
+);
+
+examRouter.post(
+  '/questions/import-excel',
+  requireAuth,
+  requireRole('SUPER_ADMIN', 'ORG_ADMIN', 'EXAMINER'),
+  async (req: Request, res: Response) => {
+    const orgId = resolveScopedOrgId(req);
+    const { fileBase64 } = req.body as { fileBase64?: string };
+    if (!fileBase64) {
+      fail(res, 400, 'VALIDATION_ERROR', 'Excel fileBase64 is required.');
+      return;
+    }
+
+    const base64Clean = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
+    const buffer = Buffer.from(base64Clean, 'base64');
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buffer as unknown as Parameters<typeof wb.xlsx.load>[0]);
+    const ws = wb.worksheets[0];
+    if (!ws || ws.rowCount < 2) {
+      fail(res, 400, 'EMPTY_SHEET', 'Excel sheet must contain a header row and at least one question row.');
+      return;
+    }
+
+    const headers: string[] = [];
+    ws.getRow(1).eachCell((cell, colNumber) => {
+      headers[colNumber] = String(cell.value ?? '').trim().toLowerCase();
+    });
+
+    const docs: Array<Record<string, unknown>> = [];
+    const errors: string[] = [];
+
+    for (let r = 2; r <= ws.rowCount; r++) {
+      const row = ws.getRow(r);
+      const getVal = (key: string): string => {
+        const idx = headers.indexOf(key.toLowerCase());
+        if (idx < 1) return '';
+        const v = row.getCell(idx).value;
+        if (v && typeof v === 'object' && 'text' in v) return String((v as { text: unknown }).text ?? '').trim();
+        return String(v ?? '').trim();
+      };
+
+      const title = getVal('title');
+      const prompt = getVal('prompt') || title;
+      if (!title && !prompt) continue;
+
+      const rawType = (getVal('type') || 'MCQ').toUpperCase();
+      const validTypes = ['MCQ', 'MSQ', 'TRUE_FALSE', 'NUMERICAL', 'SHORT_ANSWER', 'DESCRIPTIVE'];
+      const type = validTypes.includes(rawType) ? rawType : 'MCQ';
+
+      const rawDiff = (getVal('difficulty') || 'MEDIUM').toUpperCase();
+      const difficulty = ['EASY', 'MEDIUM', 'HARD'].includes(rawDiff) ? rawDiff : 'MEDIUM';
+
+      const sectionName = getVal('sectionName') || getVal('section') || getVal('category') || 'General';
+      const subject = getVal('subject') || 'General';
+      const marks = Math.max(1, Number(getVal('marks') || 4));
+      const negativeMarks = Math.max(0, Number(getVal('negativeMarks') || 0));
+
+      const correctLetters = (getVal('correctOption') || getVal('correct') || 'A')
+        .toUpperCase()
+        .split(/[\s,;]+/)
+        .filter(Boolean);
+
+      const optionEntries = [
+        { id: 'a', letter: 'A', text: getVal('optionA') },
+        { id: 'b', letter: 'B', text: getVal('optionB') },
+        { id: 'c', letter: 'C', text: getVal('optionC') },
+        { id: 'd', letter: 'D', text: getVal('optionD') },
+      ].filter((o) => o.text.length > 0);
+
+      if ((type === 'MCQ' || type === 'MSQ') && optionEntries.length < 2) {
+        errors.push(`Row ${r}: ${type} requires at least optionA and optionB.`);
+        continue;
+      }
+
+      const options =
+        type === 'TRUE_FALSE' && optionEntries.length === 0
+          ? [
+              { id: 'a', text: 'True', isCorrect: correctLetters.includes('A') || correctLetters.includes('TRUE') },
+              { id: 'b', text: 'False', isCorrect: correctLetters.includes('B') || correctLetters.includes('FALSE') },
+            ]
+          : optionEntries.map((o) => ({
+              id: o.id,
+              text: o.text,
+              isCorrect: correctLetters.includes(o.letter) || correctLetters.includes(o.id.toUpperCase()),
+            }));
+
+      const rawCorrectAnswer = getVal('correctAnswer');
+      const correctAnswer =
+        type === 'NUMERICAL' && rawCorrectAnswer !== ''
+          ? Number(rawCorrectAnswer)
+          : rawCorrectAnswer || undefined;
+
+      docs.push({
+        organizationId: orgId,
+        title,
+        prompt,
+        subject,
+        sectionName,
+        category: sectionName,
+        type,
+        difficulty,
+        marks,
+        negativeMarks,
+        options,
+        correctAnswer,
+        explanation: getVal('explanation') || undefined,
+        createdBy: req.auth!.userId,
+        version: 1,
+      });
+    }
+
+    if (docs.length === 0) {
+      fail(res, 400, 'IMPORT_FAILED', errors[0] || 'No valid questions found in Excel file.');
+      return;
+    }
+
+    const inserted = await QuestionModel.insertMany(docs);
+    ok(res, { importedCount: inserted.length, errors }, 201);
   },
 );
 
