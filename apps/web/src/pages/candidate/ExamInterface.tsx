@@ -87,6 +87,9 @@ export const ExamInterface: React.FC = () => {
   } | null>(null);
   const [showIdentityBanner, setShowIdentityBanner] = useState(true);
   const [preStartSeconds, setPreStartSeconds] = useState<number>(30);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false,
+  );
   const [activeIssue, setActiveIssue] = useState<string | null>(null);
   const [terminatedReason, setTerminatedReason] = useState<string | null>(null);
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
@@ -215,6 +218,12 @@ export const ExamInterface: React.FC = () => {
     [sessionId, submitting, navigate],
   );
 
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
   // 30-second Pre-Start Banner countdown
   useEffect(() => {
     if (!exam || terminatedReason || submittedSuccess || preStartSeconds <= 0) return;
@@ -341,11 +350,13 @@ export const ExamInterface: React.FC = () => {
             buildTechnicalQualityBaseline({ cameraAvailable: cameraOkRef.current }),
           );
           void persistEvent(evt);
-          if (eventType === 'TAB_SWITCH' || eventType === 'WINDOW_FOCUS_LOST') {
+          if (eventType === 'TAB_SWITCH' || eventType === 'WINDOW_FOCUS_LOST' || eventType === 'FULLSCREEN_EXIT') {
             terminateForViolation(
               eventType === 'TAB_SWITCH'
                 ? 'Tab switch detected during active examination'
-                : 'Exam window focus lost during active examination',
+                : eventType === 'FULLSCREEN_EXIT'
+                  ? 'Exited fullscreen mode during active examination'
+                  : 'Exam window focus lost during active examination',
             );
           }
         },
@@ -357,7 +368,7 @@ export const ExamInterface: React.FC = () => {
       {
         blockClipboard: true,
         blockContextMenu: true,
-        monitorFullscreen: Boolean(exam.monitoringPolicyId?.fullscreenRequired),
+        monitorFullscreen: true,
       },
     );
     browserMonitor.start();
@@ -793,10 +804,37 @@ export const ExamInterface: React.FC = () => {
             <span className="text-xs text-slate-500">
               Examination starts automatically when the 30-second timer reaches 0.
             </span>
-            <Button onClick={() => setPreStartSeconds(0)}>
-              Start Examination Now ({preStartSeconds}s)
+            <Button
+              onClick={() => {
+                document.documentElement.requestFullscreen?.().catch(() => {});
+                setPreStartSeconds(0);
+              }}
+            >
+              Start Examination in Fullscreen ({preStartSeconds}s)
             </Button>
           </div>
+        </Card>
+      </div>
+    );
+  }
+
+  if (!isFullscreen) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-950 p-6 text-white">
+        <Card className="max-w-md w-full space-y-4 border-blue-500 bg-slate-900 p-8 text-center text-slate-100">
+          <Maximize2 className="mx-auto h-10 w-10 text-blue-400" />
+          <h2 className="text-xl font-bold">Fullscreen Mode Required</h2>
+          <p className="text-sm text-slate-300">
+            To hide other browser tabs and maintain examination integrity, click below to enter fullscreen mode.
+          </p>
+          <Button
+            className="w-full"
+            onClick={() => {
+              document.documentElement.requestFullscreen?.().catch(() => {});
+            }}
+          >
+            Enter Fullscreen & Continue Exam
+          </Button>
         </Card>
       </div>
     );
