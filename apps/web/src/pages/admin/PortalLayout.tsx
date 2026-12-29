@@ -85,13 +85,22 @@ export const PortalLayout: React.FC = () => {
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      {/* Sidebar */}
+      {/* Mobile Sidebar Backdrop */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-slate-950/40 lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Sidebar (Sticky full-height on desktop, slide-over drawer on mobile) */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 transform border-r border-slate-200 bg-white transition-transform lg:static lg:translate-x-0 dark:border-slate-800 dark:bg-slate-900 ${
+        className={`fixed inset-y-0 left-0 z-40 flex h-screen w-64 shrink-0 flex-col transform border-r border-slate-200 bg-white transition-transform lg:sticky lg:top-0 lg:translate-x-0 dark:border-slate-800 dark:bg-slate-900 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="flex h-16 items-center justify-between border-b border-slate-200 px-4 dark:border-slate-800">
+        <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-200 px-4 dark:border-slate-800">
           <Link to="/" className="flex items-center gap-2 font-bold">
             <ShieldCheck className="h-5 w-5 text-blue-600" />
             <span className="truncate text-sm">{branding.appName}</span>
@@ -106,7 +115,7 @@ export const PortalLayout: React.FC = () => {
           </button>
         </div>
 
-        <nav className="h-[calc(100vh-4rem)] overflow-y-auto p-3 space-y-0.5" aria-label="Portal navigation">
+        <nav className="flex-1 overflow-y-auto p-3 space-y-0.5" aria-label="Portal navigation">
           {allowedNav.map((item) => {
             const active = isNavActive(item);
             return (
