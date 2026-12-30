@@ -98,6 +98,8 @@ export const CandidateDashboard: React.FC = () => {
   const examsQ = useQuery({
     queryKey: ['candidate-exams'],
     queryFn: () => apiFetch<ExamItem[]>('/exams'),
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: true,
   });
 
   const notifsQ = useQuery({
